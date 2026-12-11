@@ -177,7 +177,8 @@ def test_llm_mapper_falls_back_to_rules_on_garbage():
 def test_co_writer_drafts_with_and_without_model():
     s = parse_syllabus(DS.read_text())
     drafts = COWriterAgent().draft(s)
-    assert len(drafts) == 5 and drafts[0].statement.startswith("Explain") and drafts[-1].bloom_level == 6
+    assert len(drafts) == 5 and drafts[0].statement.startswith("Explain")
+    assert [c.bloom_level for c in drafts] == [2, 3, 4, 4, 5] and [c.units for c in drafts] == [[1], [2], [3], [4], [5]]
     reply = json.dumps({"cos": [{"statement": f"Apply {u.title.lower()} concepts to solve programming problems", "units": [u.number]} for u in s.units]})
     llm_drafts = COWriterAgent(MockLLM([reply])).draft(s)
     assert [c.bloom_level for c in llm_drafts] == [3] * 5 and llm_drafts[2].units == [3]

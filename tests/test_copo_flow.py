@@ -1,0 +1,167 @@
+"""v1.4: one CO per unit with rising Bloom levels, teachers' own COs, and the unit-wise lecture plan."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from copo.bloom import check_co, classify
+from copo.export_excel import write_excel
+from copo.export_pdf import write_pdf
+from copo.lecture_plan import REVISION, allocate, make_plan, merge_fragments, to_csv, unit_summary
+from copo.pipeline import map_course
+from copo.syllabus import Syllabus, Unit, parse_syllabus
+from copo.unitcos import (
+    advice,
+    even_groups,
+    format_groups,
+    parse_groups,
+    rising_levels,
+    split_statements,
+    unit_cos,
+    write_co,
+)
+
+SAMPLES = Path(__file__).resolve().parents[1] / "capstones" / "copo_mapper" / "data" / "samples"
+DS = parse_syllabus((SAMPLES / "CS301_data_structures_syllabus.txt").read_text(encoding="utf-8"))
+SE = parse_syllabus((SAMPLES / "CS402_software_engineering_syllabus.txt").read_text(encoding="utf-8"))
+
+
+# ----------------------------------------------------------------- unit-wise COs
+
+
+@pytest.mark.parametrize(("n", "top", "expected"), [
+    (1, 5, [3]), (2, 5, [2, 5]), (4, 5, [2, 3, 4, 5]), (5, 5, [2, 3, 4, 4, 5]), (5, 6, [2, 3, 4, 5, 6]),
+    (6, 5, [2, 3, 3, 4, 4, 5]),
+])
+def test_levels_rise_through_the_course(n, top, expected):
+    assert rising_levels(n, top) == expected
+
+
+@pytest.mark.parametrize("s", [DS, SE], ids=["data-structures", "software-engineering"])
+def test_one_measurable_co_per_unit(s):
+    cos = unit_cos(s)
+    assert [c.units for c in cos] == [[u.number] for u in s.units]
+    levels = [c.bloom_level for c in cos]
+    assert levels == sorted(levels) and levels[0] == 2 and levels[-1] >= 5
+    for c in cos:
+        assert check_co(c.statement) == [], c.statement  # measurable verb, sensible length
+        assert classify(c.statement).level == c.bloom_level
+        assert "(" not in c.statement and ")" not in c.statement
+
+
+def test_co_text_names_the_unit_content():
+    cos = unit_cos(DS)
+    assert "stack" in cos[1].statement.lower() and "trees" in cos[2].statement.lower()
+    assert cos[1].statement.startswith("Implement")  # algorithmic unit -> Implement, not a vague Apply
+
+
+def test_verb_follows_the_content():
+    maths = [Unit(1, "Laplace Transform", ["Laplace transform of standard functions", "inverse transforms"])]
+    general = [Unit(1, "Communication Skills", ["Group discussion", "Report writing"])]
+    assert write_co(3, maths).startswith("Solve")
+    assert write_co(3, general).startswith("Apply")
+    assert write_co(6, general, "project").startswith("Design and develop")
+
+
+def test_lab_courses_end_at_create():
+    s = Syllabus("CS1L", "Lab", "", "theory+lab", [Unit(i, f"Topic {i}", ["alpha beta", "gamma delta"]) for i in (1, 2, 3)])
+    assert [c.bloom_level for c in unit_cos(s)] == [2, 4, 6]
+
+
+def test_merged_units_give_one_co():
+    groups = parse_groups("1-2, 3, 4, 5", [1, 2, 3, 4, 5])
+    assert groups == [[1, 2], [3], [4], [5]] and format_groups(groups) == "1-2, 3, 4, 5"
+    cos = unit_cos(DS, groups)
+    assert [c.units for c in cos] == [[1, 2], [3], [4], [5]] and [c.bloom_level for c in cos] == [2, 3, 4, 5]
+    assert parse_groups("2, 4", [1, 2, 3, 4]) == [[1], [2], [3], [4]]  # units not named get their own CO
+    assert even_groups([1, 2, 3, 4, 5, 6], 4) == [[1, 2], [3, 4], [5], [6]]
+
+
+def test_pasted_cos_are_cleaned_and_checked():
+    text = "CO1: Students will be able to understand trees\n2. Apply hashing to search problems\n\n• Design a planner"
+    assert split_statements(text) == ["Understand trees", "Apply hashing to search problems", "Design a planner"]
+    assert "cannot be measured" in advice("Understand trees and graphs in detail")
+    assert advice("Explain hashing and collision resolution methods") == ""
+    assert "stronger verb" in advice("Explain hashing and collision resolution methods", expected=5)
+    assert "Too short" in advice("Apply hashing")
+
+
+def test_unit_cos_map_sparsely():
+    cos = unit_cos(DS)
+    from copo.model import Course
+
+    m, _ = map_course(Course("CS301", "Data Structures"), cos, unit_texts={u.number: u.text for u in DS.units})
+    assert all(any(m.level(c.id, f"PO{i}") for i in range(1, 12)) for c in cos)  # every CO keeps a PO
+    assert sum(1 for c in cos for i in range(1, 12) if m.level(c.id, f"PO{i}")) / len(cos) <= 4
+
+
+# ----------------------------------------------------------------- lecture plan
+
+
+def test_lectures_follow_hours_and_add_up():
+    counts = allocate(DS.units, 54)
+    assert sum(counts.values()) == 54 and counts == {1: 10, 2: 10, 3: 12, 4: 10, 5: 12}
+    no_hours = [Unit(1, "A", ["a b", "c d", "e f", "g h"]), Unit(2, "B", ["i j", "k l"])]
+    assert allocate(no_hours, 9) == {1: 6, 2: 3}  # by topic count when hours are missing
+    assert sum(allocate(DS.units, 3).values()) == 5  # never fewer than one lecture per unit
+
+
+def test_plan_covers_every_topic_in_order():
+    cos = unit_cos(DS)
+    plan = make_plan(DS.units, cos)
+    assert len(plan) == 54 and [x.number for x in plan] == list(range(1, 55))
+    for u in DS.units:
+        rows = [x for x in plan if x.unit == u.number]
+        assert {x.co for x in rows} == {f"CO{u.number}"} and rows[0].bloom_level == cos[u.number - 1].bloom_level
+        for t in merge_fragments(u.topics):
+            assert any(x.topic.startswith(t) for x in rows), t
+    assert plan[9].topic == REVISION  # a unit with spare time ends with revision
+    short = make_plan(DS.units, cos, 10)
+    assert len(short) == 10 and all(x.topic for x in short)  # few lectures: neighbouring topics grouped
+    assert "; " in short[0].topic
+
+
+def test_teacher_can_change_unit_counts():
+    plan = make_plan(DS.units, unit_cos(DS), 54, {1: 4, 5: 20})
+    summary = unit_summary(plan, DS.units)
+    assert [r["Lectures"] for r in summary] == [4, 10, 12, 10, 20] and summary[1]["From"] == 5
+
+
+def test_merged_cos_tag_each_lecture_with_the_closest_co():
+    cos = unit_cos(DS, [[1, 2], [3], [4], [5]])
+    plan = make_plan(DS.units, cos)
+    assert {x.co for x in plan if x.unit in (1, 2)} == {"CO1"}
+
+
+def test_fragments_rejoined():
+    assert merge_fragments(["Insertion", "selection", "merge and quick sort", "Hashing"]) == [
+        "Insertion, selection, merge and quick sort", "Hashing"]
+
+
+def test_plan_in_excel_pdf_and_csv(tmp_path):
+    from openpyxl import load_workbook
+    from pypdf import PdfReader
+
+    cos = unit_cos(DS)
+    from copo.model import Course
+
+    m, issues = map_course(Course("CS301", "Data Structures"), cos)
+    plan = make_plan(DS.units, cos)
+    x = write_excel(m, tmp_path / "a.xlsx", issues, lectures=plan)
+    ws = load_workbook(x)["Lecture Plan"]
+    assert ws.cell(5, 3).value == "Topic" and ws.cell(6, 3).value == plan[0].topic and ws.cell(6, 5).value == "L2 Understand"
+    p = write_pdf(m, tmp_path / "a.pdf", issues, lectures=plan)
+    text = "".join(pg.extract_text() for pg in PdfReader(p).pages)
+    assert "Unit-wise Lecture Plan (54 lectures)" in text
+    csv_text = to_csv(plan)
+    assert csv_text.splitlines()[0].startswith("Lecture,Unit,Topic,CO") and len(csv_text.splitlines()) == 55
+
+
+def test_run_on_unit_text_still_gives_a_short_clean_co():
+    """Some syllabi give each unit as one long comma-separated paragraph with no title."""
+    u = Unit(1, "Introduction to Cloud Computing, cloud service models, deployment models, virtualization basics, "
+                "Study of hypervisors, Case study like AWS etc, challenges in cloud adoption", [])
+    co = write_co(2, [u])
+    assert co.startswith("Explain the concepts of cloud computing, including") and len(co.split()) < 30
+    assert "etc" not in co and "Study" not in co and check_co(co) == []
