@@ -19,6 +19,7 @@ Each PO also carries ``themes``. The rule-based mapper reasons about themes
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -297,6 +298,18 @@ LEVELS = {0: "-", 1: "1 (Slight / Low)", 2: "2 (Moderate / Medium)", 3: "3 (Subs
 def get_framework(key: str = "nba2024", psos: list[str] | None = None) -> Framework:
     fw = FRAMEWORKS[key]
     return fw.with_psos(psos) if psos else fw
+
+
+def parse_psos(text: str) -> list[str]:
+    """PSO statements pasted one per line. A leading label such as "PSO1:", "PSO 2 -", "1." or "a)" is
+    removed; a heading inside the statement ("Proficiency in Computer Systems: ...") is kept, because the
+    mapper reads the PSO's theme from it."""
+    out = []
+    for line in (text or "").splitlines():
+        t = re.sub(r"^\s*(?:PSO\s*[-.]?\s*\d+|\(?\d{1,2}[.)]|\(?[a-d][.)])\s*[:.)\-\u2013]?\s*", "", line.strip(), flags=re.I)
+        if len(t.split()) >= 3:
+            out.append(t.strip())
+    return out
 
 
 def load_psos(path: str | Path) -> list[str]:

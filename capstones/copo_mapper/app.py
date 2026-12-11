@@ -28,9 +28,11 @@ from copo.compare import compare, read_matrix_csv  # noqa: E402
 from copo.credits import AFFILIATION, AUTHOR, CAUTION, EMAIL, YEAR  # noqa: E402
 from copo.export_excel import write_excel  # noqa: E402
 from copo.export_pdf import write_pdf  # noqa: E402
-from copo.frameworks import FRAMEWORKS, get_framework, load_psos  # noqa: E402
+from copo.frameworks import FRAMEWORKS, get_framework, parse_psos  # noqa: E402
 from copo.lecture_plan import DEFAULT_TOTAL, Lecture, allocate, make_plan, to_csv, unit_summary  # noqa: E402
 from copo.model import CoPoMatrix, Course, CourseOutcome  # noqa: E402
+from copo.ocr import IMAGE_TYPES, make_job, needs_ocr, tidy  # noqa: E402
+from copo.ocr import reader as ocr_reader  # noqa: E402
 from copo.review import review  # noqa: E402
 from copo.scale import Scale  # noqa: E402
 from copo.sparsity import SparsityPolicy, density  # noqa: E402
@@ -99,7 +101,7 @@ st.markdown(f'<div class="caution">{CAUTION}</div>', unsafe_allow_html=True)
 
 # --------------------------------------------------------------------------- settings
 
-with st.expander("Settings: POs, PSOs and mapping scale (the defaults suit most NBA files)"):
+with st.expander("Settings: PO version and mapping scale (the defaults suit most NBA files)"):
     a, b = st.columns(2)
     with a:
         fw_key = st.radio(
@@ -122,9 +124,6 @@ with st.expander("Settings: POs, PSOs and mapping scale (the defaults suit most 
             policy = SparsityPolicy(max_pos=c1.number_input("Most POs per CO", 1, 12, 4),
                                     max_psos=c2.number_input("Most PSOs per CO", 0, 4, 2))
     with b:
-        psos_text = st.text_area("Programme Specific Outcomes (PSOs), one per line",
-                                 "\n".join(load_psos(SAMPLES / "psos_cse.json")), height=170,
-                                 help="Replace these with your department's PSOs.")
         providers = ["Rules only (offline, free)", "Ollama (local, free)", "OpenAI-compatible API", "Anthropic API"]
         provider = providers[0]
         llm = None
@@ -143,7 +142,7 @@ with st.expander("Settings: POs, PSOs and mapping scale (the defaults suit most 
     st.caption("Everything runs in your browser: your files never leave this computer." if IN_BROWSER
                else "In Rules only or Ollama mode nothing leaves this computer.")
 
-psos = [p.strip() for p in psos_text.splitlines() if p.strip()]
+psos = parse_psos(ss.get("psos_text", ""))  # the box is drawn just above the mapping
 scale = Scale(scale_kind, low_value)
 framework = get_framework(fw_key, psos)
 
@@ -194,10 +193,10 @@ def unit_rows(df: pd.DataFrame) -> list[tuple]:
     return [tuple(clean(r[c]) for c in ("Unit", "Title", "Topics", "Hours")) for _, r in df.iterrows()]
 
 
-def read_upload(up) -> Syllabus:
+def read_upload_text(up) -> str:
     with tempfile.NamedTemporaryFile(suffix=Path(up.name).suffix, delete=False) as f:
         f.write(up.getvalue())
-    return ReaderAgent(llm, log).read(read_text(f.name), is_text=True)
+    return read_text(f.name)
 
 
 # --------------------------------------------------------------------------- tabs
@@ -208,21 +207,52 @@ with tabs[0]:
     step("Step 1. Your syllabus")
     up_col, paste_col = st.columns([1, 1])
     with up_col:
-        up = st.file_uploader("Upload the syllabus (PDF, Word or text)", type=["pdf", "docx", "txt", "md"], key="syl_up")
-        if up is not None and ss.upload_id != (up.name, up.size):
-            ss.upload_id = (up.name, up.size)
+        ups = st.file_uploader(
+            "Upload the syllabus: PDF, Word, text, or photos of the pages", key="syl_up", accept_multiple_files=True,
+            type=["pdf", "docx", "txt", "md"] + IMAGE_TYPES,
+            help="Photos and scanned PDFs are read inside your browser. For several photos, select them all at "
+                 "once, in page order.")
+        if ups and ss.upload_id != tuple((u.name, u.size) for u in ups):
+            ss.upload_id = tuple((u.name, u.size) for u in ups)
+            ss.ocr_job = None
+            images = [u for u in ups if u.name.rsplit(".", 1)[-1].lower() in IMAGE_TYPES]
             try:
-                load(read_upload(up))
+                if images:
+                    ss.ocr_job = make_job([(u.name, u.getvalue()) for u in images])
+                else:
+                    text = read_upload_text(ups[0])
+                    if needs_ocr(ups[0].name, text):  # a scanned PDF has pictures of text, not text
+                        ss.ocr_job = make_job([(ups[0].name, ups[0].getvalue())])
+                    else:
+                        load(ReaderAgent(llm, log).read(text, is_text=True))
             except Exception as exc:  # noqa: BLE001 - tell the teacher in plain words
                 st.error(f"Could not read this file ({exc}). Copy the syllabus text and paste it on the right instead.")
+        job = ss.get("ocr_job")
+        if job:
+            result = ocr_reader()(data=job, key="ocr_reader", on_text_change=lambda: None)
+            got = result.text if result is not None else None
+            if isinstance(got, dict) and got.get("id") == job["id"]:
+                ss.ocr_job = None
+                if got.get("error"):
+                    st.error("The text could not be read from the picture. Try a sharper, straight photo in good light, "
+                             "or paste the text instead.")
+                else:
+                    s_ocr = ReaderAgent(llm, log).read(tidy(got.get("text", "")), is_text=True)
+                    load(s_ocr)
+                    ss.ocr_note = True
+                    st.rerun()
+        if ss.get("ocr_note") and ss.syllabus:
+            st.info("This syllabus was read from a picture. Open \"Units found\" below and check the units "
+                    "and topics; fix any misread words there.")
         if st.button("No syllabus at hand? Try an example", key="example"):
-            ss.upload_id = None
+            ss.upload_id, ss.ocr_job, ss.ocr_note = None, None, False
             load(ReaderAgent(llm, log).read(EXAMPLE.read_text(encoding="utf-8"), is_text=True))
     with paste_col:
         pasted = st.text_area("...or paste the syllabus text", height=110, key="paste",
                               placeholder="UNIT I  Introduction: ...\nUNIT II  ...")
         if st.button("Read the pasted text", key="read_paste"):  # not disabled: a paste commits only on blur
             if pasted.strip():
+                ss.ocr_note = False
                 load(ReaderAgent(llm, log).read(pasted, is_text=True))
             else:
                 st.warning("Paste the syllabus into the box first.")
@@ -384,6 +414,14 @@ m: CoPoMatrix | None = ss.matrix
 with tabs[0]:
     if ss.cos:
         step("Step 3. CO-PO mapping")
+        with st.expander(f"Your department's PSOs: {len(psos)} added" if psos else
+                         "Add your department's PSOs (optional)"):
+            st.text_area("Paste your PSO statements, one per line. Labels such as \"PSO1:\" are removed.",
+                         key="psos_text", height=130,
+                         placeholder="PSO1: Apply the knowledge of ... to design ...\nPSO2: Develop ...")
+            st.caption("PSOs differ from one programme to another, so none are filled in. Once added, each CO is "
+                       "mapped to them the same way as to the POs (High/Low, only the strongest links), and they "
+                       "appear in the matrix, the Excel and the PDF. Leave this empty to map POs only.")
         if llm is not None and st.button("Map with the model", type="primary", key="map"):
             with st.spinner("Mapping and reviewing with the model..."):
                 run_mapping()

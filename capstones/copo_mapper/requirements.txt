@@ -2,5 +2,5 @@ openpyxl>=3.1
 reportlab>=4.0
 pypdf>=4.0
 python-docx>=1.1
-streamlit>=1.50
+streamlit>=1.51
 pandas>=2.0

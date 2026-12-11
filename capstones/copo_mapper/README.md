@@ -11,7 +11,8 @@ unusual COs and PSOs with a free local model (Ollama) or an API.
 
 Built around how departments actually work:
 
-- **One simple flow for teachers**: upload or paste the syllabus, read the COs (edit any of them in
+- **One simple flow for teachers**: upload the syllabus (PDF, Word, text, a scanned PDF or phone
+  photos of the pages, read inside the browser) or paste it, read the COs (edit any of them in
   place; the mapping updates as you type), check the lecture plan, download. No other files needed.
 - **COs written unit by unit**: Unit 1 at Understand (L2), the middle units at Apply and Analyze, the
   last unit at Evaluate (L5) or Create (L6) for lab and project courses. The verb suits the content
@@ -66,12 +67,15 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-The app opens in your browser. Upload or paste a syllabus (PDF, Word or text), or press "Try an
-example". The first tab shows the units it found (correct them there if the file was read wrongly),
+The app opens in your browser. Upload a syllabus (PDF, Word, text, a scanned PDF, or photos of the
+pages), paste it, or press "Try an example". Photos and scans are read inside the browser; the app
+then asks you to check the units for misread words. The first tab shows the units it found (correct them there if the file was read wrongly),
 all the COs together and the CO-PO matrix; "Prefer your own COs?" below them takes your own. The other tabs
 are Mapping details (the reason for each cell, checks, hand edits, comparison with an older mapping),
 Lecture plan, Download and the optional Attainment. "Settings" at the top sets the PO version (11 or
-12 POs), your PSOs, the High/Low or 3/2/1 scale and how selective the mapping is.
+12 POs), the High/Low or 3/2/1 scale and how selective the mapping is. The app maps to the POs only
+until you paste your department's PSOs in "Add your department's PSOs" above the matrix; it then maps
+every CO to them the same way.
 
 Course-file audit, the university syllabus book and the other department tools stay on the command
 line below; the web app is kept to what a teacher needs for one course.
@@ -331,6 +335,7 @@ copo/
   rules.py        the explainable rule engine and Bloom caps
   agents.py       reader, CO writer, mapper and reviewer agents; the review loop
   unitcos.py      one CO per unit (or group of units) with rising Bloom levels; checks pasted COs
+  ocr.py          reads photos and scanned PDFs in the browser (Tesseract.js, pdf.js)
   lecture_plan.py unit-wise lecture plan (lectures per unit, topic, CO and Bloom level per lecture)
   review.py       reviewer checks and automatic fixes
   attainment.py   CO and PO attainment
