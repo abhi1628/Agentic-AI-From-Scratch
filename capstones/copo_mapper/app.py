@@ -24,7 +24,6 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1])]
 
 from copo.agents import MapperAgent, ReaderAgent, ReviewerAgent, explain_cell, review_loop  # noqa: E402
 from copo.attainment import AttainmentConfig, compute, read_marks, read_question_map, read_survey  # noqa: E402
-from copo.bloom import LEVEL_NAMES  # noqa: E402
 from copo.compare import compare, read_matrix_csv  # noqa: E402
 from copo.credits import AFFILIATION, AUTHOR, CAUTION, EMAIL, YEAR  # noqa: E402
 from copo.export_excel import write_excel  # noqa: E402
@@ -38,8 +37,6 @@ from copo.sparsity import SparsityPolicy, density  # noqa: E402
 from copo.syllabus import Syllabus, Unit, _split_topics, read_text  # noqa: E402
 from copo.unitcos import (  # noqa: E402
     advice,
-    format_groups,
-    parse_groups,
     rising_levels,
     split_statements,
     top_level,
@@ -163,9 +160,9 @@ def unit_texts() -> dict[int, str]:
 
 
 def write_cos() -> None:
-    """One CO per group of units, rising Bloom levels."""
-    groups = parse_groups(ss.get("groups_text", ""), unit_numbers())
-    ss.cos = unit_cos(ss.syllabus, groups)
+    """One CO per unit, rising Bloom levels."""
+    ss.cos = unit_cos(ss.syllabus)
+    ss.co_source = "auto"
     ss.editor_v += 1
 
 
@@ -175,15 +172,12 @@ def use_own(statements: list[str]) -> None:
     for c in cos:
         c.units = list(links.get(c.id, []))
     ss.cos = cos
+    ss.co_source = "own"
     ss.editor_v += 1
 
 
 def load(s: Syllabus) -> None:
-    if not s.units:
-        s.units = [Unit(1, s.title or "Unit 1", [])]
     ss.syllabus = s
-    ss.groups_text = ", ".join(str(u.number) for u in s.units)
-    ss.co_mode = "auto"
     ss.attainment, ss.lectures, ss.lec_sig = None, [], None
     for k in [k for k in ss if str(k).startswith(("lec_units", "lec_table", "units_editor"))]:
         del ss[k]
@@ -227,8 +221,11 @@ with tabs[0]:
     with paste_col:
         pasted = st.text_area("...or paste the syllabus text", height=110, key="paste",
                               placeholder="UNIT I  Introduction: ...\nUNIT II  ...")
-        if st.button("Read the pasted text", key="read_paste", disabled=not pasted.strip()):
-            load(ReaderAgent(llm, log).read(pasted, is_text=True))
+        if st.button("Read the pasted text", key="read_paste"):  # not disabled: a paste commits only on blur
+            if pasted.strip():
+                load(ReaderAgent(llm, log).read(pasted, is_text=True))
+            else:
+                st.warning("Paste the syllabus into the box first.")
 
     s: Syllabus | None = ss.syllabus
     if not s:
@@ -267,76 +264,80 @@ with tabs[0]:
                 new_units.append(Unit(n, str(r["Title"] or f"Unit {n}"), topics, hours))
             if not unchanged and new_units:
                 s.units = new_units
-                ss.groups_text = ", ".join(str(u.number) for u in new_units)
-                if ss.get("co_mode", "auto") == "auto":
+                if ss.get("co_source", "auto") == "auto":
                     write_cos()
                 st.rerun()
 
         step("Step 2. Course Outcomes")
-        mode = st.radio("COs", ["auto", "own"], key="co_mode", horizontal=True, label_visibility="collapsed",
-                        format_func=lambda k: {"auto": "Write them for me (one per unit)",
-                                               "own": "I will write or paste my own"}[k])
-        if mode == "auto":
-            g1, g2 = st.columns([2, 1])
-            g1.text_input("Units for each CO", key="groups_text",
-                          help="One CO per entry. Write 1-2, 3, 4, 5 to make Units 1 and 2 a single CO.")
-            g2.write("")
-            g2.write("")
-            if g2.button("Write the COs again", key="rewrite"):
-                write_cos()
-            if format_groups(parse_groups(ss.groups_text, unit_numbers())) != format_groups([c.units for c in ss.cos if c.units]) \
-                    and len(ss.cos) and all(c.units for c in ss.cos):
-                write_cos()
-            if s.outcomes:
-                st.caption(f"This syllabus also lists {len(s.outcomes)} COs of its own. Choose \"I will write or paste "
-                           "my own\" to use them.")
-            st.caption("Levels rise through the course: Unit 1 at Understand (L2), the last unit at Evaluate (L5) or "
-                       "Create (L6). These are good drafts; read them and edit any CO in the table below.")
+        if not ss.cos:
+            st.warning("No units with content were found, so no COs could be written. Open \"Units found\" above and "
+                       "type the units (one row each, with a title and topics), or paste the syllabus with each unit "
+                       "starting on a new line as Unit 1, Unit II or 1.")
         else:
-            prefill = "\n".join(s.outcomes) if s.outcomes else "\n".join(c.statement for c in ss.cos)
-            own = st.text_area("Your COs, one per line (numbering such as CO1: is removed)", prefill, height=150, key="own_text")
-            if st.button("Use these COs", type="primary", key="use_own"):
-                use_own(split_statements(own))
-
-        if ss.cos:
+            if len(s.units) == 1:
+                st.warning("Only one unit was found. If the syllabus has more, start each unit on a new line with "
+                           "Unit 1, Unit II or 1., or add the units in \"Units found\" above.")
+            own_cos = ss.get("co_source") == "own"
             expected = rising_levels(len(ss.cos), top_level(s, s.units[-1:]))
-            rows = [{"CO": c.id, "Units": ", ".join(map(str, c.units)), "Course Outcome": c.statement,
-                     "Bloom level": f"L{c.bloom_level} {LEVEL_NAMES.get(c.bloom_level, '?')}" if c.bloom_level else "?",
-                     "Suggestion": advice(c.statement, expected[i] if mode == "own" else None) or "OK"}
-                    for i, c in enumerate(ss.cos)]
-            edited = st.data_editor(
-                pd.DataFrame(rows), hide_index=True, width="stretch", num_rows="dynamic", key=f"co_editor_{ss.editor_v}",
-                column_config={
-                    "CO": st.column_config.TextColumn(width=55, disabled=True),
-                    "Units": st.column_config.TextColumn(width=70, help="Units this CO covers, e.g. 1-2"),
-                    "Course Outcome": st.column_config.TextColumn(width=640, help="Start with one action verb."),
-                    "Bloom level": st.column_config.TextColumn(width=110, disabled=True,
-                                                               help="Found from the first verb. Change the verb to change the level."),
-                    "Suggestion": st.column_config.TextColumn(width=300, disabled=True),
-                },
-            )
-            new = []
-            for _, r in edited.iterrows():
-                text = str(r["Course Outcome"] or "").strip()
-                if text and text != "nan":
-                    co = CourseOutcome.make(f"CO{len(new) + 1}", text, parse_unit_list(str(r["Units"] or "")))
-                    new.append(co)
-            if [(c.statement, c.units) for c in new] != [(c.statement, c.units) for c in ss.cos]:
-                ss.cos = new
-                ss.editor_v += 1
-                st.rerun()
+            notes = [advice(c.statement, expected[i] if own_cos else None) for i, c in enumerate(ss.cos)]
+            st.caption(("Your COs" if own_cos else "One CO for each unit, with Bloom's levels rising through the "
+                        "course. Read them: they are good drafts, not final wording.")
+                       + " The mapping below updates whenever a CO changes.")
             with st.container(border=True):
                 st.markdown("\n".join(
                     f"- **{c.id}** ({c.bloom_tag}; Unit {', '.join(map(str, c.units)) or '?'}): {c.statement}"
-                    + (f"  \n  :orange[Suggestion: {r['Suggestion']}]" if r["Suggestion"] != "OK" else "")
-                    for c, r in zip(ss.cos, rows, strict=False)))
+                    + (f"  \n  :orange[Suggestion: {n}]" if n else "")
+                    for c, n in zip(ss.cos, notes, strict=False)))
             covered = {n for c in ss.cos for n in c.units}
             missing = [n for n in unit_numbers() if n not in covered]
             if missing:
-                st.warning(f"Unit {', '.join(map(str, missing))} is not covered by any CO. Add it in the Units column.")
-            weak = sum(r["Suggestion"] != "OK" for r in rows)
-            if weak:
-                st.caption(f"{weak} CO(s) have a suggestion. Edit the wording in the table; the mapping updates at once.")
+                st.warning(f"Unit {', '.join(map(str, missing))} is not covered by any CO. Add it in a CO's Units "
+                           "column below.")
+
+            with st.expander("Edit a CO: change its wording or the units it covers"):
+                st.caption("Click a cell to edit it. To cover two units with one CO, write 1-2 in its Units column "
+                           "and delete the other row (tick it, then press the bin icon). Change the first verb to "
+                           "change the Bloom level.")
+                rows = [{"CO": c.id, "Units": ", ".join(map(str, c.units)), "Course Outcome": c.statement,
+                         "Bloom level": c.bloom_tag} for c in ss.cos]
+                edited = st.data_editor(
+                    pd.DataFrame(rows), hide_index=True, width="stretch", num_rows="dynamic",
+                    key=f"co_editor_{ss.editor_v}",
+                    column_config={
+                        "CO": st.column_config.TextColumn(width=55, disabled=True),
+                        "Units": st.column_config.TextColumn(width=70, help="Units this CO covers, e.g. 1-2"),
+                        "Course Outcome": st.column_config.TextColumn(width=760, help="Start with one action verb."),
+                        "Bloom level": st.column_config.TextColumn(width=120, disabled=True),
+                    },
+                )
+                new = []
+                for _, r in edited.iterrows():
+                    text = str(r["Course Outcome"] or "").strip()
+                    if text and text != "nan" and text != "None":
+                        new.append(CourseOutcome.make(f"CO{len(new) + 1}", text, parse_unit_list(str(r["Units"] or ""))))
+                if [(c.statement, c.units) for c in new] != [(c.statement, c.units) for c in ss.cos]:
+                    ss.cos = new
+                    ss.editor_v += 1
+                    st.rerun()
+                if own_cos and st.button("Go back to one CO per unit", key="rewrite"):
+                    write_cos()
+                    st.rerun()
+
+        own_label = "Prefer your own COs? Write or paste them here"
+        if s.outcomes:
+            own_label += f" (the syllabus lists {len(s.outcomes)} COs; they are filled in)"
+        with st.expander(own_label):
+            prefill = "\n".join(s.outcomes) if s.outcomes else ""
+            own = st.text_area("One CO per line. Numbering such as \"CO1:\" and \"Students will be able to\" is removed.",
+                               prefill, height=150, key="own_text", placeholder="Explain the ...\nApply ...\nDesign ...")
+            if st.button("Use my COs", type="primary", key="use_own"):
+                if split_statements(own):
+                    use_own(split_statements(own))
+                    st.rerun()
+                st.warning("Type or paste at least one CO first.")
+            st.caption("Each CO gets its Bloom level, a suggestion when its verb is not measurable or is weak for "
+                       "its place in the course, and the units it most likely covers.")
+
 
 # --------------------------------------------------------------------------- mapping (always up to date)
 

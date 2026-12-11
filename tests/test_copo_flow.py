@@ -165,3 +165,57 @@ def test_run_on_unit_text_still_gives_a_short_clean_co():
     co = write_co(2, [u])
     assert co.startswith("Explain the concepts of cloud computing, including") and len(co.split()) < 30
     assert "etc" not in co and "Study" not in co and check_co(co) == []
+
+
+OOPM = """RAJIV GANDHI PROUDYOGIKI VISHWAVIDYALAYA, BHOPAL
+Computer Science and Engineering, III-Semester
+CS305 Object Oriented Programming & Methodology
+Course Objectives:
+1. To understand the concepts of object oriented programming and its applications
+2. To learn to design programs using classes, objects and inheritance
+1. Introduction: Object oriented thinking & Object Oriented programming: Comparison with
+procedural programming, features of object oriented paradigm; Object model; Elements of OOPS, IO processing.
+2. Encapsulation and Data Abstraction- Concept of Objects: State, Behavior & Identity of an
+object; Classes, Access modifiers, Static members of a Class, Instances, Message passing.
+3. Relationships - Inheritance: purpose and its types, 'is a' relationship; Association,
+Aggregation. Concept of interfaces and Abstract classes.
+4. Polymorphism: Introduction, Method Overriding & Overloading, static and run
+time Polymorphism. Virtual function, friend function, Static function, friend class.
+5. Strings, Exceptional handling, Introduction of Multi-threading and Data
+collections. Case study like: ATM, Library management system.
+References:
+1. Timothy Budd, An Introduction to Object-Oriented Programming, Addison-Wesley, 3rd Edition.
+2. Cay S. Horstmann and Gary Cornell, Core Java Volume I, Pearson.
+List of Experiments:
+1. Write a program to find the largest of three numbers.
+2. Write a program to demonstrate method overloading.
+"""
+
+
+def test_numbered_units_without_the_word_unit():
+    s = parse_syllabus(OOPM)
+    assert s.code == "CS305" and s.title == "Object Oriented Programming & Methodology"
+    assert [u.title for u in s.units] == ["Introduction", "Encapsulation and Data Abstraction", "Relationships",
+                                          "Polymorphism", "Strings and Exceptional handling"]
+    assert s.course_type == "theory+lab"
+    cos = unit_cos(s)
+    assert len(cos) == 5 and cos[0].statement.startswith("Explain the concepts of object oriented thinking")
+    for c in cos:
+        assert check_co(c.statement) == [] and "unit" not in c.statement.lower()
+
+
+@pytest.mark.parametrize(("text", "titles"), [
+    ("UNIT-I Sets: union, intersection\nUNIT-II Relations: equivalence, partial orders", ["Sets", "Relations"]),
+    ("Unit \u2013 I Networks: OSI model, TCP/IP\nUnit \u2013 II Data link: framing, error control", ["Networks", "Data link"]),
+    ("1) Thermodynamics: laws, entropy, engines\n2) Heat transfer: conduction, convection", ["Thermodynamics", "Heat transfer"]),
+    ("I. Matrices: rank, eigen values, Cayley Hamilton theorem\nII. Calculus: Taylor series, maxima and minima",
+     ["Matrices", "Calculus"]),
+])
+def test_common_unit_heading_styles(text, titles):
+    assert [u.title for u in parse_syllabus(text).units] == titles
+
+
+def test_no_co_without_content():
+    assert unit_cos(Syllabus("X", "Y", units=[Unit(1, "Unit 1", [])])) == []
+    blob = parse_syllabus("Cloud computing, service models, deployment models, virtualization and hypervisors")
+    assert len(blob.units) == 1 and "cloud computing" in unit_cos(blob)[0].statement.lower()

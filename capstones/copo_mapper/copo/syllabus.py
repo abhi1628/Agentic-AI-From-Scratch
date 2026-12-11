@@ -72,7 +72,7 @@ def read_text(path: str | Path) -> str:
 
 
 _UNIT = re.compile(
-    r"^\s*(?:unit|module|chapter)\s*[-:.]?\s*([ivx]+|\d+)\b\s*[-:.)]?\s*(.*)$",
+    r"^\s*(?:unit|module|chapter)\s*(?:no\.?)?\s*[-:.\u2013\u2014]?\s*([ivx]+|\d+)\b\s*[-:.)\u2013\u2014]?\s*(.*)$",
     re.I | re.M,
 )
 _HOURS = re.compile(r"[\(\[]?\s*(\d{1,2})\s*(?:hours|hrs|hr|h|lectures|periods|l)\s*[\)\]]?\s*$", re.I)
@@ -107,6 +107,69 @@ def _split_topics(text: str) -> list[str]:
             current += ch
     parts.append(current)
     return [p.strip(" .-") for p in parts if len(p.strip(" .-")) > 2]
+
+
+_NUMBERED = re.compile(r"^\s*\(?(\d{1,2}|[ivx]{1,4})\s*[.)]\s+(\S.*)$", re.I | re.M)
+_CODE_LINE = re.compile(r"^\s*([A-Z]{2,4}[\s-]?\d{3}[A-Z]?(?:\s*\([A-Z]\))?)\s*[-:\u2013]?\s+([A-Za-z].{3,90})$", re.M)
+
+
+def _numbered_blocks(text: str) -> list[tuple[int, str, str]]:
+    """Units written as '1. Introduction: ...', '2) ...', 'I. ...' with no 'Unit' word.
+
+    Every run 1, 2, 3 ... of numbered lines is a candidate; runs that sit right under a heading such
+    as Course Objectives, Course Outcomes, References or List of Experiments are lists, not units.
+    The longest remaining run (at least two items) is taken; continuation lines belong to the item
+    above. Returns (number, first line, rest).
+    """
+    items = [(m, _number(m.group(1))) for m in _NUMBERED.finditer(text)]
+    runs: list[list] = []
+    for m, n in items:
+        if runs and runs[-1] and n == runs[-1][-1][1] + 1:
+            runs[-1].append((m, n))
+        elif n == 1:
+            runs.append([(m, n)])
+
+    def under_heading(run) -> bool:
+        before = text[max(0, run[0][0].start() - 160): run[0][0].start()]
+        last = [ln for ln in before.splitlines() if ln.strip()][-1:] or [""]
+        return bool(_STOP_HEAD.search(last[0]) or _CO_HEAD.search(last[0]))
+
+    best: list[tuple[int, str, str]] = []
+    for run in runs:
+        if len(run) < 2 or under_heading(run):
+            continue
+        out = []
+        for k, (m, n) in enumerate(run):
+            end = run[k + 1][0].start() if k + 1 < len(run) else len(text)
+            body = text[m.end():end]
+            if k + 1 == len(run):  # the last item stops at the next heading
+                stops = [x.start() for x in (_STOP_HEAD.search(body), _CO_HEAD.search(body)) if x]
+                body = body[: min(stops)] if stops else body
+            out.append((n, m.group(2).strip(), body))
+        # a run of very short one-liners is a list (books, objectives), not units
+        if sum(len((f + " " + b).split()) for _, f, b in out) / len(out) >= 4 and len(out) > len(best):
+            best = out
+    return best
+
+
+def _unit_from(number: int, title_line: str, body: str) -> Unit:
+    hours = None
+    if hm := _HOURS.search(title_line):
+        hours = int(hm.group(1))
+        title_line = title_line[: hm.start()].strip(" -:|")
+    # Title may be followed on the same line by topics after ':' or '-'
+    sep = re.search(r":|\s-\s|\s[\u2013\u2014]\s|(?<=[a-z])-\s", title_line)
+    title, rest = (title_line[: sep.start()], title_line[sep.end() :]) if sep else ("", title_line)
+    body_lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+    if body_lines and (hm := _HOURS.search(body_lines[-1])) and len(body_lines[-1]) < 20:
+        hours = hours or int(hm.group(1))
+        body_lines = body_lines[:-1]
+    topics = _split_topics(" ".join([rest] + body_lines))
+    if not title and topics:
+        title = topics.pop(0)
+        if len(title.split()) == 1 and topics and len(topics[0].split()) <= 3:  # "Strings, Exceptional handling, ..."
+            title = f"{title} and {topics.pop(0)}"
+    return Unit(number, title.strip(" :-"), topics, hours)
 
 
 def parse_syllabus(text: str) -> Syllabus:
@@ -148,6 +211,23 @@ def parse_syllabus(text: str) -> Syllabus:
         if not title and topics:
             title = topics.pop(0)
         s.units.append(Unit(_number(h.group(1)) or i + 1, title.strip(" :-"), topics, hours))
+
+    if not s.units:
+        s.units = [_unit_from(n, first, body) for n, first, body in _numbered_blocks(text)]
+    if not s.units:  # no headings at all: paragraphs, or the whole text as one unit
+        body = text[: (_STOP_HEAD.search(text) or re.search(r"\Z", text)).start()]
+        paras = [p.strip() for p in re.split(r"\n\s*\n", body) if len(p.split()) >= 8]
+        if 2 <= len(paras) <= 10:
+            s.units = [_unit_from(i, p.splitlines()[0], "\n".join(p.splitlines()[1:])) for i, p in enumerate(paras, 1)]
+        elif len(body.split()) >= 8:
+            s.units = [_unit_from(1, "", body)]
+    if not s.code and (m := _CODE_LINE.search(text[:1500])):
+        s.code = re.sub(r"\s+", "", m.group(1)).upper()
+        s.title = s.title or m.group(2).strip(" |")
+    lab_list = re.search(r"list\s+of\s+(experiments|practicals)", text, re.I)
+    if (s.course_type == "lab" and len(s.units) >= 2 and lab_list and not re.search(r"\b(lab|laboratory|practical)", s.title, re.I)
+            and text.find(s.units[0].title or "\0") < lab_list.start()):
+        s.course_type = "theory+lab"  # a theory syllabus whose experiments follow the units
 
     # Existing COs, if the syllabus lists them
     head = _CO_HEAD.search(text)

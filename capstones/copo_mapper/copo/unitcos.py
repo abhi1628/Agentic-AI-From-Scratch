@@ -102,7 +102,7 @@ def _clean_topic(t: str) -> str:
     t = re.sub(r"^[^:]{1,25}:\s*", "", t) if ":" in t else t  # "applications: expression evaluation"
     t = re.sub(r"\s+([,.;])", r"\1", re.sub(r"\s+", " ", t)).strip(" .;:-\u2013")
     for _ in range(3):
-        t = _LEAD.sub("", t).strip()
+        t = re.sub(r"^(and|or)\s+", "", _LEAD.sub("", t).strip(), flags=re.I)
     # lower-case ordinary words; keep acronyms and mixed-case names ("SQL", "MLPs", "McCulloch", "IEEE")
     return " ".join(w if sum(ch.isupper() for ch in w) > 1 else w.lower() for w in t.split())
 
@@ -116,9 +116,14 @@ def _shape(u: Unit) -> tuple[str, list[str]]:
         topics = chunks[1:] + topics
         title = chunks[0] if chunks else title
     subj = re.sub(r"\s+and\s+(its|their)\s+\w+$", "", _clean_topic(title))
+    # a generic title ("Introduction", "Basics") borrows the first real topic
+    while topics and (not subj or _GENERIC_TOPIC.match(subj) and len(subj.split()) <= 2):
+        first = _clean_topic(topics.pop(0).split(":")[0])
+        if first and not _JUNK.search(first) and not _GENERIC_TOPIC.match(first):
+            subj = first
     if len(subj.split()) > 7:
         subj = " ".join(subj.split()[:6])
-    return subj or f"unit {u.number}", topics
+    return subj, topics
 
 
 def key_topics(units: list[Unit], k: int = 3) -> list[str]:
@@ -152,6 +157,12 @@ def join(items: list[str]) -> str:
 def subject(units: list[Unit]) -> str:
     """'Introduction and Linear Data Structures' -> 'linear data structures'."""
     return join([_shape(u)[0] for u in units])
+
+
+def has_content(u: Unit) -> bool:
+    """True when the unit has real words to write a CO about (not just 'Unit 1')."""
+    words = re.findall(r"[A-Za-z]{3,}", " ".join([u.title] + list(u.topics)))
+    return len([w for w in words if w.lower() not in ("unit", "module", "chapter")]) >= 2
 
 
 def write_co(level: int, units: list[Unit], course_type: str = "theory") -> str:
@@ -191,7 +202,9 @@ def even_groups(units: list[int], n: int) -> list[list[int]]:
 
 def unit_cos(s: Syllabus, groups: list[list[int]] | None = None, levels: list[int] | None = None) -> list[CourseOutcome]:
     """One CO per group of units (default: one per unit), with rising Bloom levels."""
-    units = s.units or [Unit(1, s.title or "the course", [])]
+    units = [u for u in s.units if has_content(u)]  # never write a CO about an empty "Unit 1"
+    if not units:
+        return []
     by_no = {u.number: u for u in units}
     groups = [g for g in (groups or [[u.number] for u in units]) if any(n in by_no for n in g)]
     if levels is None:

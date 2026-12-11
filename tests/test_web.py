@@ -42,7 +42,7 @@ def test_windows_launcher_uses_crlf_and_the_app_requirements():
 
 
 def test_app_single_flow():
-    """Example syllabus -> one CO per unit -> mapping -> 54-lecture plan, then merged units and pasted COs."""
+    """Example syllabus -> one CO per unit -> mapping -> 54-lecture plan; pasted COs; a numbered-unit paste."""
     pytest = __import__("pytest")
     testing = pytest.importorskip("streamlit.testing.v1")
     app = Path(__file__).resolve().parents[1] / "capstones" / "copo_mapper" / "app.py"
@@ -52,14 +52,23 @@ def test_app_single_flow():
     assert not at.exception
     assert [c.bloom_level for c in at.session_state.cos] == [2, 3, 4, 4, 5]
     assert at.session_state.matrix is not None and len(at.session_state.lectures) == 54
-    at.text_input(key="groups_text").set_value("1-2, 3, 4, 5").run()
-    assert [c.units for c in at.session_state.cos] == [[1, 2], [3], [4], [5]]
-    at.radio(key="co_mode").set_value("own").run()
     at.text_area(key="own_text").set_value("Explain linked lists and arrays with examples\nDesign a route planner using graphs").run()
     at.button(key="use_own").click().run()
     assert not at.exception
-    assert [c.bloom_level for c in at.session_state.cos] == [2, 6]
-    assert len(at.session_state.matrix.cos) == 2
+    assert [c.bloom_level for c in at.session_state.cos] == [2, 6] and len(at.session_state.matrix.cos) == 2
+    at.button(key="rewrite").click().run()
+    assert len(at.session_state.cos) == 5
+    paste = ("CS305 Object Oriented Programming & Methodology\n"
+             "1. Introduction: Object oriented thinking, features of object oriented paradigm, object model\n"
+             "2. Encapsulation and Data Abstraction- objects, classes, access modifiers, static members\n"
+             "3. Relationships - Inheritance: types, association, aggregation, interfaces and abstract classes\n"
+             "4. Polymorphism: method overriding and overloading, virtual function, friend function\n"
+             "5. Strings, Exceptional handling, Introduction of Multi-threading and Data collections.\n")
+    at.text_area(key="paste").set_value(paste).run()
+    at.button(key="read_paste").click().run()
+    assert not at.exception
+    cos = at.session_state.cos
+    assert len(cos) == 5 and all("unit 1" not in c.statement.lower() for c in cos)
 
 
 def test_loading_screen_and_credit():

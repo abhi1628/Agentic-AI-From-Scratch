@@ -16,7 +16,9 @@ Built around how departments actually work:
 - **COs written unit by unit**: Unit 1 at Understand (L2), the middle units at Apply and Analyze, the
   last unit at Evaluate (L5) or Create (L6) for lab and project courses. The verb suits the content
   ("Implement" for algorithms, "Solve" for mathematical units) and each CO names the unit's main
-  topics. Merge units with `1-2, 3, 4, 5` to make Units 1 and 2 a single CO.
+  topics. All COs are shown together; to make Units 1 and 2 a single CO, write `1-2` in its Units
+  column. Units are found whether the syllabus writes "Unit I", "UNIT-1", "Unit – II", "Module 1",
+  "1." / "1)" / "I." numbered blocks, or has no headings at all.
 - **Unit-wise lecture plan**: 54 lectures by default, shared out by the hours in the syllabus (or the
   number of topics), every topic in order, each lecture tagged with its CO and Bloom level. Change the
   total or any unit's count; the plan goes into the Excel and PDF.
@@ -66,7 +68,7 @@ streamlit run app.py
 
 The app opens in your browser. Upload or paste a syllabus (PDF, Word or text), or press "Try an
 example". The first tab shows the units it found (correct them there if the file was read wrongly),
-the COs and the CO-PO matrix; "I will write or paste my own" switches to your own COs. The other tabs
+all the COs together and the CO-PO matrix; "Prefer your own COs?" below them takes your own. The other tabs
 are Mapping details (the reason for each cell, checks, hand edits, comparison with an older mapping),
 Lecture plan, Download and the optional Attainment. "Settings" at the top sets the PO version (11 or
 12 POs), your PSOs, the High/Low or 3/2/1 scale and how selective the mapping is.
