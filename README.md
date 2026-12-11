@@ -28,7 +28,7 @@ account, and your files never leave your computer. On Windows you can also
 - **Free to run.** Every chapter works with local models through [Ollama](https://ollama.com).
   OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, Gemini, LM Studio, vLLM) and Anthropic work through
   the same interface.
-- **Free to test.** A scripted `MockLLM` replays model replies, so all of the 110 tests run offline in CI
+- **Free to test.** A scripted `MockLLM` replays model replies, so all of the 133 tests run offline in CI
   without an API key.
 - **Standard library only** for the core. The capstone adds `openpyxl`, `reportlab` and `streamlit`.
 - **It ends in something useful**, not a toy: the CO-PO mapper solves a problem every NBA-accredited
@@ -170,6 +170,9 @@ python -m copo rgpv All_Scheme_and_Syllabus.txt --code CD304   # pick a course f
 
 What it does:
 
+- **Syllabus in, course file out**: one CO per unit with Bloom levels rising through the course (or
+  paste your own COs and get each verb checked), the CO-PO matrix that updates as you edit, and a
+  unit-wise lecture plan (54 lectures by default, each with its CO and Bloom level).
 - **Both NBA PO frameworks**: the 11 POs of the SAR format from August 2024 (aligned with GAPC 2021,
   with knowledge-profile references) and the 12 POs of earlier SARs, plus your programme's PSOs.
 - **Bloom's taxonomy checks** on every CO: level, action verbs, and the wording problems NBA
@@ -184,7 +187,7 @@ What it does:
 - **Export** to an Excel workbook (drop-downs, colour coding and live average formulas) and a PDF report.
 - **Agreement metrics** against an existing faculty mapping.
 - **High/Low mapping with a sparsity policy**: no PO mapped by every CO, a cap on POs and PSOs per CO.
-- **Course files and syllabus books**: reads department course files (.docx) and audits their CO-PO
+- **Course files and syllabus books** (command line): reads department course files (.docx) and audits their CO-PO
   section (missing rows, phantom COs, Bloom mismatches, one matrix copied into several courses), and
   splits a university scheme-and-syllabus book into courses you pick by code.
 
@@ -226,3 +229,12 @@ Tested on Python 3.10 to 3.13. CI runs the full suite on every push.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Author
+
+Prof. Abhishek Singh, Department of Computer Science and Engineering, Baderia Global Institute of
+Engineering and Management. Email: abhisheksingh.cs@global.org.in
+
+The CO-PO Mapper's COs, mappings and lecture plans are a starting point, not a final answer. Please
+read them, adapt them to how you teach the course, and make them your own before they go into a
+course file.
