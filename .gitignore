@@ -9,3 +9,6 @@ venv/
 outputs/
 .DS_Store
 .ipynb_checkpoints/
+
+# browser build (web/build_site.py)
+_site/
