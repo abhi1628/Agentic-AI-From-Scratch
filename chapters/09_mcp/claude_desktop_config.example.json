@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "course-tools": {
+      "command": "python",
+      "args": ["/absolute/path/to/Agentic-AI-From-Scratch/chapters/09_mcp/course_tools_server.py"]
+    }
+  }
+}

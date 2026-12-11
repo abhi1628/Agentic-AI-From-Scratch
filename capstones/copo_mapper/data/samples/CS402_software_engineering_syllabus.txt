@@ -1,0 +1,33 @@
+Course Code: CS402
+Course Title: Software Engineering
+Credits: 3-0-2-4
+Programme: B.Tech. Computer Science and Engineering, Semester V
+
+UNIT I  Software Process Models  (7 Hours)
+Software engineering as a discipline, software crisis, process models: waterfall, incremental, spiral,
+agile methods (Scrum, XP), selection of a process model.
+
+UNIT II  Requirements Engineering  (8 Hours)
+Requirement elicitation, functional and non-functional requirements, use cases, SRS as per IEEE 830, requirement validation.
+
+UNIT III  Software Design  (8 Hours)
+Design concepts, coupling and cohesion, architectural styles, UML: class, sequence, activity and state diagrams, design patterns.
+
+UNIT IV  Software Testing  (8 Hours)
+Verification and validation, unit, integration and system testing, black-box and white-box testing, test case design, test automation tools.
+
+UNIT V  Project Management  (9 Hours)
+Software metrics, size and cost estimation (function points, COCOMO), project scheduling, risk management,
+configuration management, professional ethics and intellectual property in software.
+
+Course Outcomes:
+CO1: Explain software process models and select a suitable model for a given project.
+CO2: Analyze and document software requirements using use cases and an SRS following IEEE standards.
+CO3: Design software architecture and detailed designs using UML diagrams and design patterns.
+CO4: Apply black-box and white-box testing techniques and test automation tools to verify and validate software.
+CO5: Estimate the cost, effort and schedule of a software project using COCOMO and plan risk management.
+CO6: Collaborate in a team to develop a software project, document and present it following professional ethics and IPR norms.
+
+Reference Books:
+1. Roger S. Pressman, Software Engineering: A Practitioner's Approach, McGraw Hill.
+2. Ian Sommerville, Software Engineering, Pearson.

@@ -1,0 +1,6 @@
+# The agentcore library and the chapters need only the Python standard library.
+# These are for the CO-PO mapper capstone and its tests.
+openpyxl>=3.1
+reportlab>=4.0
+pypdf>=4.0
+python-docx>=1.1

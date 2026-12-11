@@ -1,0 +1,40 @@
+Course Code: CS301
+Course Title: Data Structures
+Credits: 3-0-0-3
+Programme: B.Tech. Computer Science and Engineering, Semester III
+
+Course Objectives:
+1. To introduce abstract data types and the analysis of algorithms.
+2. To develop skills in choosing and implementing data structures for problems.
+
+UNIT I  Introduction and Linear Data Structures  (8 Hours)
+Abstract data types, time and space complexity, asymptotic notations (Big-O, Omega, Theta).
+Arrays and their applications, sparse matrices. Linked lists: singly, doubly and circular linked lists, operations and applications.
+
+UNIT II  Stacks and Queues  (8 Hours)
+Stack ADT, array and linked implementation, applications: expression conversion and evaluation, recursion.
+Queue ADT, circular queue, deque, priority queue, applications in scheduling.
+
+UNIT III  Trees  (9 Hours)
+Binary trees, traversals, binary search trees, AVL trees, B-trees, heaps and heap sort, applications of trees.
+
+UNIT IV  Graphs  (8 Hours)
+Graph representations, breadth-first and depth-first search, minimum spanning trees (Prim, Kruskal),
+shortest paths (Dijkstra, Floyd-Warshall), topological sort, applications to networks.
+
+UNIT V  Sorting, Searching and Hashing  (9 Hours)
+Insertion, selection, merge and quick sort; linear and binary search; hashing, hash functions,
+collision resolution, comparison of techniques.
+
+Course Outcomes:
+On successful completion of the course, students will be able to:
+CO1: Explain abstract data types and asymptotic notations used to describe the efficiency of algorithms.
+CO2: Apply linear data structures such as arrays, linked lists, stacks and queues to solve computing problems.
+CO3: Implement tree data structures including binary search trees, AVL trees and heaps for efficient storage and retrieval.
+CO4: Apply graph traversal and shortest path algorithms to model and solve network problems.
+CO5: Analyze and compare the performance of sorting, searching and hashing techniques.
+CO6: Design and develop an application using appropriate data structures in a programming language such as C or Python.
+
+Text Books:
+1. Mark Allen Weiss, Data Structures and Algorithm Analysis in C, Pearson.
+2. Ellis Horowitz, Sartaj Sahni, Fundamentals of Data Structures in C, Universities Press.
