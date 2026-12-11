@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CO-PO Mapper</title>
+    <meta name="description" content="Map Course Outcomes to Programme Outcomes for NBA files, in your browser. Nothing to install; your files never leave your computer." />
+    <link rel="stylesheet" href="{{STLITE_BASE}}/stlite.css" />
+    <style>
+      body { margin: 0; font-family: "Source Sans Pro", "Segoe UI", sans-serif; color: #1c2430; }
+      #loading { max-width: 640px; margin: 12vh auto; padding: 0 24px; text-align: center; }
+      #loading h1 { color: #1f3a5f; font-size: 2.2rem; margin-bottom: 0.3rem; }
+      #loading p { color: #555; line-height: 1.5; }
+      .bar { height: 6px; background: #e6ebf2; border-radius: 3px; overflow: hidden; margin: 28px auto; max-width: 360px; }
+      .bar div { height: 100%; width: 40%; background: #1f3a5f; border-radius: 3px; animation: slide 1.4s ease-in-out infinite; }
+      @keyframes slide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+      .small { font-size: 0.9rem; color: #777; }
+    </style>
+  </head>
+  <body>
+    <div id="loading">
+      <h1>CO-PO Mapper</h1>
+      <p>Loading. The first visit takes about a minute while your browser downloads Python;
+         after that it opens in a few seconds.</p>
+      <div class="bar"><div></div></div>
+      <p class="small">Everything runs inside this browser tab. Your syllabus, course files and marks are
+         never uploaded to any server. Works best in Chrome, Edge or Firefox on a laptop or desktop.</p>
+    </div>
+    <div id="root"></div>
+    <script type="module">
+      import { mount } from "{{STLITE_BASE}}/stlite.js";
+      const options = {{MOUNT_OPTIONS}};
+      const root = document.getElementById("root");
+      const loading = document.getElementById("loading");
+      new MutationObserver((_, obs) => {
+        if (root.querySelector('[data-testid="stApp"]')) { loading.remove(); obs.disconnect(); }
+      }).observe(root, { childList: true, subtree: true });
+      mount(options, root);
+    </script>
+  </body>
+</html>

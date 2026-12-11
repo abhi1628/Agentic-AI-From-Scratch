@@ -40,6 +40,9 @@ from copo.units import parse_links, suggest  # noqa: E402
 from agentcore.llm import AnthropicLLM, OllamaLLM, OpenAICompatLLM  # noqa: E402
 
 SAMPLES = HERE / "data" / "samples"
+# In the browser version (stlite on GitHub Pages) Python runs in the tab itself: no installation, files
+# stay on the teacher's computer, and only the offline rule engine is offered.
+IN_BROWSER = sys.platform == "emscripten"
 SAMPLE_COURSES = {
     "CS301 Data Structures": "CS301_data_structures_syllabus.txt",
     "CS402 Software Engineering": "CS402_software_engineering_syllabus.txt",
@@ -111,10 +114,12 @@ with st.sidebar:
                                 max_psos=c2.number_input("Max PSOs per CO", 0, 4, 2))
 
     st.divider()
+    providers = ["Rules only (offline, free)", "Ollama (local, free)", "OpenAI-compatible API", "Anthropic API"]
     provider = st.selectbox(
         "Model",
-        ["Rules only (offline, free)", "Ollama (local, free)", "OpenAI-compatible API", "Anthropic API"],
-        help="Rules only needs no model and is fully reproducible. A model adds judgement for unusual COs and PSOs.",
+        providers[:1] if IN_BROWSER else providers,
+        help="Rules only needs no model and is fully reproducible. A model adds judgement for unusual COs and PSOs."
+        + (" The browser version offers rules only; install the app to use a model." if IN_BROWSER else ""),
     )
     llm = None
     if provider.startswith("Ollama"):
@@ -133,7 +138,8 @@ with st.sidebar:
     if provider != "Rules only (offline, free)" and llm is None:
         st.warning("Fill in the model details to use it. Until then the app uses rules only.")
     review_rounds = st.slider("Reviewer rounds", 0, 3, 2)
-    st.caption("Student marks never leave this computer in Rules only or Ollama mode.")
+    st.caption("Running in your browser: files and marks never leave this computer." if IN_BROWSER
+               else "Student marks never leave this computer in Rules only or Ollama mode.")
 
 framework = get_framework(fw_key, psos)
 
@@ -352,6 +358,12 @@ with tabs[2]:
             with st.spinner("Mapping and reviewing..."):
                 labs = list(getattr(ss.syllabus, "experiments", []) or [])
                 uts = {u.number: u.text for u in ss.syllabus.units} if ss.syllabus else {}
+                if uts and not any(c.units for c in ss.cos):  # nobody filled the Unit-to-CO table: suggest it
+                    ss.unit_links = suggest(ss.cos, uts)
+                    for c in ss.cos:
+                        c.units = list(ss.unit_links.get(c.id, []))
+                    ss.pop("unit_editor", None)
+                    st.toast("Suggested which units each CO covers; check them on the Course Outcomes tab.")
                 mapper = MapperAgent(framework, llm, log, scale=scale, lab_experiments=labs, unit_texts=uts)
                 m = mapper.map(course, ss.cos)
                 ss.issues = review_loop(m, mapper, ReviewerAgent(llm, log), rounds=review_rounds, log=log, sparsity=policy)

@@ -37,6 +37,13 @@ Built around how departments actually map:
 
 ## Install and run
 
+**No installation:** open the web version at https://abhi1628.github.io/Agentic-AI-From-Scratch/. It runs in the browser (stlite: Streamlit on
+Pyodide), so files stay on your computer; it offers the rule engine only. **Windows:** double-click
+[`run_mapper.bat`](../../run_mapper.bat) in the repository root (see the
+[Windows quick start](../../README.md#windows-quick-start)).
+
+From a terminal:
+
 ```bash
 cd capstones/copo_mapper
 python -m pip install -r requirements.txt
@@ -283,6 +290,9 @@ Every CO maps to at least one PO, with 2.4 POs per CO on average.
 
 ## Privacy
 
+The web version runs entirely in the browser tab: the page and Python are downloaded from GitHub
+Pages and a public CDN, and your files are read locally and never sent anywhere.
+
 In Rules only and Ollama modes nothing leaves your computer. With an API provider, the COs and
 syllabus are sent to that provider; marks are never sent to any model, because attainment is
 computed in plain Python.
@@ -306,6 +316,7 @@ copo/
   coursefile.py   course-file (.docx) reader and NBA-style audit
   rgpv.py         scheme-and-syllabus book reader (one syllabus per course code)
   units.py        the Unit-to-CO table: parsing, suggestion, checks, CSV
+../../web/        build of the browser version (GitHub Pages); ../../run_mapper.bat for Windows
   export_excel.py, export_pdf.py
   pipeline.py     one-call workflow
   __main__.py     command line

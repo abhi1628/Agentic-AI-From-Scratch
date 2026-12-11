@@ -15,6 +15,10 @@ accreditation** that reads a syllabus, checks Course Outcomes against Bloom's ta
 Programme Outcomes with a justification for every cell, reviews its own work, computes attainment
 from marks, and exports the Excel and PDF tables an NBA file needs.
 
+**For teachers: [open the CO-PO Mapper in your browser](https://abhi1628.github.io/Agentic-AI-From-Scratch/)**. Nothing to install, no
+account, and your files never leave your computer. On Windows you can also
+[run it locally with a double-click](#windows-quick-start).
+
 ![CO-PO mapper](docs/images/copo_mapping.png)
 
 ## Why this repository
@@ -24,7 +28,7 @@ from marks, and exports the Excel and PDF tables an NBA file needs.
 - **Free to run.** Every chapter works with local models through [Ollama](https://ollama.com).
   OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, Gemini, LM Studio, vLLM) and Anthropic work through
   the same interface.
-- **Free to test.** A scripted `MockLLM` replays model replies, so all of the roughly 90 tests run offline in CI
+- **Free to test.** A scripted `MockLLM` replays model replies, so all of the 110 tests run offline in CI
   without an API key.
 - **Standard library only** for the core. The capstone adds `openpyxl`, `reportlab` and `streamlit`.
 - **It ends in something useful**, not a toy: the CO-PO mapper solves a problem every NBA-accredited
@@ -106,6 +110,26 @@ print(result.trace())
 
 ## Capstone: CO-PO mapper for NBA accreditation
 
+### Use it without installing anything
+
+Open **https://abhi1628.github.io/Agentic-AI-From-Scratch/** in Chrome, Edge or Firefox. The first visit takes about a minute while the browser
+downloads Python (it runs inside the tab, compiled to WebAssembly); later visits open in seconds.
+Syllabi, course files and marks are read in the browser and never uploaded. The web version uses the
+offline rule engine; install the app (below) to add a language model.
+
+### Windows quick start
+
+1. On the repository page, click the green **Code** button, then **Download ZIP**, and unzip it
+   (right-click the file, **Extract All**).
+2. Open the unzipped folder and double-click **`run_mapper.bat`**.
+   - If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
+   - If Python is not installed, the script opens the Python download page. Install it, ticking
+     **"Add python.exe to PATH"** on the first screen, then double-click `run_mapper.bat` again.
+3. The first run sets everything up (2 to 3 minutes, needs internet). The mapper then opens in your
+   browser at `http://localhost:8501`. Keep the black window open while you work; close it to stop.
+
+### For developers
+
 ```bash
 cd capstones/copo_mapper
 python -m pip install -r requirements.txt
@@ -177,7 +201,17 @@ capstones/
   data_analyst/         questions about a CSV answered with generated pandas code
   code_reviewer/        static checks, LLM review and a reflection pass
 tests/                  offline tests for the library, every demo and the capstones
+web/                    browser build of the CO-PO mapper (GitHub Pages)
+run_mapper.bat          double-click launcher for Windows
 ```
+
+### Publishing the web version (once)
+
+The workflow `.github/workflows/pages.yml` builds and publishes the browser version on every push to
+`main`. To switch it on: open the repository's **Settings**, click **Pages** in the left menu, and
+under **Build and deployment** set **Source** to **GitHub Actions**. Then open the **Actions** tab,
+click **web app**, and **Run workflow** (or push any change). After about a minute the site is live at
+`https://<your-user>.github.io/<repository>/`.
 
 ## Development
 
