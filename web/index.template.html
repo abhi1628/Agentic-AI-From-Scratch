@@ -8,23 +8,25 @@
     <link rel="stylesheet" href="{{STLITE_BASE}}/stlite.css" />
     <style>
       body { margin: 0; font-family: "Source Sans Pro", "Segoe UI", sans-serif; color: #1c2430; }
-      #loading { max-width: 640px; margin: 12vh auto; padding: 0 24px; text-align: center; }
-      #loading h1 { color: #1f3a5f; font-size: 2.2rem; margin-bottom: 0.3rem; }
-      #loading p { color: #555; line-height: 1.5; }
-      .bar { height: 6px; background: #e6ebf2; border-radius: 3px; overflow: hidden; margin: 28px auto; max-width: 360px; }
-      .bar div { height: 100%; width: 40%; background: #1f3a5f; border-radius: 3px; animation: slide 1.4s ease-in-out infinite; }
-      @keyframes slide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
-      .small { font-size: 0.9rem; color: #777; }
+      #loading { position: fixed; inset: 0; z-index: 100000; background: #fff; display: flex; flex-direction: column;
+                 align-items: center; justify-content: center; padding: 24px; text-align: center; transition: opacity .4s; }
+      #loading h1 { color: #1f3a5f; font-size: 2.2rem; margin: 0 0 1.6rem 0; }
+      .track { width: min(380px, 80vw); height: 8px; background: #e6ebf2; border-radius: 4px; overflow: hidden; }
+      #fill { height: 100%; width: 0%; background: #1f3a5f; border-radius: 4px; transition: width .5s ease-out; }
+      #msg { color: #33404f; margin: 1rem 0 0.3rem 0; font-size: 1.05rem; }
+      .hint { color: #8a929c; font-size: 0.85rem; margin: 0; }
+      body.preparing .Toastify { display: none !important; }  /* the loader's own technical messages */
+      .credit { position: absolute; bottom: 18px; left: 0; right: 0; color: #8a929c; font-size: 0.8rem; }
     </style>
   </head>
-  <body>
+  <body class="preparing">
     <div id="loading">
       <h1>CO-PO Mapper</h1>
-      <p>Loading. The first visit takes about a minute while your browser downloads Python;
-         after that it opens in a few seconds.</p>
-      <div class="bar"><div></div></div>
-      <p class="small">Everything runs inside this browser tab. Your syllabus, course files and marks are
-         never uploaded to any server. Works best in Chrome, Edge or Firefox on a laptop or desktop.</p>
+      <div class="track"><div id="fill"></div></div>
+      <p id="msg">Preparing the mapper&hellip; <span id="pct">0%</span></p>
+      <p class="hint">The first visit takes about a minute; after that it opens in seconds.</p>
+      <p class="credit">&copy; 2026 Prof. Abhishek Singh, Department of CSE,
+         Baderia Global Institute of Engineering and Management</p>
     </div>
     <div id="root"></div>
     <script type="module">
@@ -32,9 +34,26 @@
       const options = {{MOUNT_OPTIONS}};
       const root = document.getElementById("root");
       const loading = document.getElementById("loading");
+      // A calm progress bar instead of the loader's technical messages: it eases towards 95% while
+      // Python starts, and finishes when the app has drawn its own title.
+      const fill = document.getElementById("fill"), pct = document.getElementById("pct");
+      let p = 0;
+      const tick = setInterval(() => {
+        p += Math.max(0.15, (95 - p) * 0.035);
+        p = Math.min(p, 95);
+        fill.style.width = p + "%"; pct.textContent = Math.round(p) + "%";
+      }, 400);
+      const ready = () => {
+        const t = root.querySelector('[data-testid="stApp"] h1');
+        return t && t.textContent.includes("CO-PO Mapper");
+      };
       new MutationObserver((_, obs) => {
-        if (root.querySelector('[data-testid="stApp"]')) { loading.remove(); obs.disconnect(); }
-      }).observe(root, { childList: true, subtree: true });
+        if (!ready()) return;
+        obs.disconnect(); clearInterval(tick);
+        setTimeout(() => document.body.classList.remove("preparing"), 3000);
+        fill.style.width = "100%"; pct.textContent = "100%";
+        setTimeout(() => { loading.style.opacity = "0"; setTimeout(() => loading.remove(), 450); }, 350);
+      }).observe(root, { childList: true, subtree: true, characterData: true });
       mount(options, root);
     </script>
   </body>
