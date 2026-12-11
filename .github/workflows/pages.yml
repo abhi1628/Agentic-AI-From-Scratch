@@ -1,5 +1,8 @@
 name: web app
 
+# Publishes the browser version of the CO-PO mapper to GitHub Pages on every push to main.
+# One-time setup: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+
 on:
   push:
     branches: [main]
