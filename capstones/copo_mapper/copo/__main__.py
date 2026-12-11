@@ -87,16 +87,21 @@ def add_mapping_options(p: argparse.ArgumentParser, framework: str = "nba2024") 
     p.add_argument("--model", help="model name, e.g. qwen3:8b")
     p.add_argument("--units", help="Unit-to-CO links, e.g. 'CO1: 1-2; CO2: 3; CO3: 3,4' (suggested when omitted)")
     p.add_argument("--unit-map", help="Unit x CO CSV (columns Unit, Title, CO1, CO2, ... with x where linked)")
+    p.add_argument("--lectures", type=int, default=54, help="lectures in the unit-wise lecture plan (0 = no plan)")
     p.add_argument("--out-dir", default="outputs")
 
 
-def export_all(m: CoPoMatrix, issues, out_dir: str, stem: str, attainment=None) -> None:
+def export_all(m: CoPoMatrix, issues, out_dir: str, stem: str, attainment=None, lectures=None) -> None:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stem = stem.replace("/", "_").replace(" ", "")
     m.save(out / f"{stem}_mapping.json")
-    write_excel(m, out / f"{stem}_CO_PO.xlsx", issues, attainment)
-    write_pdf(m, out / f"{stem}_CO_PO_report.pdf", issues, attainment)
+    write_excel(m, out / f"{stem}_CO_PO.xlsx", issues, attainment, lectures=lectures)
+    write_pdf(m, out / f"{stem}_CO_PO_report.pdf", issues, attainment, lectures=lectures)
+    if lectures:
+        from .lecture_plan import to_csv
+
+        (out / f"{stem}_lecture_plan.csv").write_text(to_csv(lectures), encoding="utf-8")
     print(f"\nWrote {out / (stem + '_CO_PO.xlsx')}, {out / (stem + '_CO_PO_report.pdf')} and {out / (stem + '_mapping.json')}")
 
 
@@ -129,7 +134,14 @@ def cmd_map(a: argparse.Namespace) -> int:
     if a.compare:
         print("\nAgreement with faculty mapping:")
         print(compare(m, read_matrix_csv(a.compare)).summary())
-    export_all(m, result.issues, a.out_dir, m.course.code or Path(a.syllabus).stem, result.attainment)
+    lectures = None
+    if getattr(a, "lectures", 0) and result.syllabus.units:
+        from .lecture_plan import make_plan, unit_summary
+
+        lectures = make_plan(result.syllabus.units, m.cos, a.lectures)
+        print(f"\nLecture plan ({len(lectures)} lectures): "
+              + ", ".join(f"Unit {r['Unit']}: {r['Lectures']}" for r in unit_summary(lectures, result.syllabus.units)))
+    export_all(m, result.issues, a.out_dir, m.course.code or Path(a.syllabus).stem, result.attainment, lectures)
     if result.attainment:
         print("\nCO attainment: " + ", ".join(f"{c.co}={c.final:.2f}{'' if c.attained else ' (below target)'}" for c in result.attainment.cos))
     if llm is not None:

@@ -14,4 +14,4 @@ try:  # make the repository's agentcore importable when running from this folder
 except ImportError:  # pragma: no cover
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-__version__ = "1.0.0"
+__version__ = "1.4.0"

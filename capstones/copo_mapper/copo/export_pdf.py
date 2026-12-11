@@ -15,6 +15,8 @@ from reportlab.lib.units import mm
 from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from .attainment import AttainmentResult
+from .credits import SHORT_CREDIT
+from .lecture_plan import Lecture
 from .model import CoPoMatrix
 from .review import Issue
 
@@ -40,6 +42,7 @@ def _footer(canvas, doc) -> None:
     canvas.setFont("Helvetica", 7.5)
     canvas.setFillColor(MUTED)
     canvas.drawString(15 * mm, 8 * mm, doc.title)
+    canvas.drawCentredString(doc.pagesize[0] / 2, 8 * mm, SHORT_CREDIT)
     canvas.drawRightString(doc.pagesize[0] - 15 * mm, 8 * mm, f"Page {doc.page}")
     canvas.restoreState()
 
@@ -92,6 +95,7 @@ def write_pdf(
     issues: list[Issue] | None = None,
     attainment: AttainmentResult | None = None,
     include_justifications: bool = True,
+    lectures: list[Lecture] | None = None,
 ) -> Path:
     out = Path(path)
     title = f"CO-PO Mapping Report - {m.course.code} {m.course.title}".strip()
@@ -235,6 +239,14 @@ def write_pdf(
             _p("PO attainment = sum(mapping strength x CO attainment) / sum(mapping strength).", SMALL),
             _po_chart(attainment, cfg.target, width * 0.7),
         ]))
+
+    if lectures:
+        story += [PageBreak(), Paragraph(f"Unit-wise Lecture Plan ({len(lectures)} lectures)", H2)]
+        rows = [["Lecture", "Unit", "Topic", "CO", "Bloom level", "Planned date", "Date conducted"]]
+        rows += [[str(x.number), str(x.unit), _p(x.topic, SMALL), x.co, x.bloom_tag, "", ""] for x in lectures]
+        rest = width - (16 + 12 + 14 + 28 + 26 + 28) * mm
+        story.append(_table(rows, [16 * mm, 12 * mm, rest, 14 * mm, 28 * mm, 26 * mm, 28 * mm],
+                            extra=[("ALIGN", (0, 0), (1, -1), "CENTER"), ("ALIGN", (3, 0), (-1, -1), "CENTER")]))
 
     doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
     return out

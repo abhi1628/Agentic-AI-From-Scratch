@@ -101,7 +101,6 @@ Start with one measurable Bloom's verb. Return JSON: {{"statement": "..."}}
 CO: {co}
 Problems: {problems}"""
 
-TEMPLATE_VERBS = ["Explain", "Apply", "Apply", "Analyze", "Evaluate", "Design and develop"]
 
 
 class COWriterAgent:
@@ -155,24 +154,11 @@ class COWriterAgent:
 
     @staticmethod
     def _template(s: Syllabus, n: int) -> list[CourseOutcome]:
-        units = s.units or [Unit(1, s.title or "the course content")]
-        cos = []
-        for i in range(n):
-            u = units[min(i, len(units) - 1)]
-            verb = TEMPLATE_VERBS[min(i, len(TEMPLATE_VERBS) - 1)] if i < n - 1 else "Design and develop"
-            topics = ", ".join(t.lower() for t in u.topics[:3]) or u.title.lower()
-            if verb == "Design and develop":
-                text = f"Design and develop a solution to a given problem using {u.title.lower()} concepts such as {topics}"
-            elif verb == "Explain":
-                text = f"Explain the concepts of {u.title.lower()} including {topics}"
-            elif verb == "Analyze":
-                text = f"Analyze problems involving {u.title.lower()} such as {topics} and compare alternative approaches"
-            elif verb == "Evaluate":
-                text = f"Evaluate the suitability of {u.title.lower()} techniques such as {topics} for a given problem"
-            else:
-                text = f"Apply {u.title.lower()} concepts such as {topics} to solve engineering problems"
-            cos.append(CourseOutcome.make(f"CO{i + 1}", text, [u.number]))
-        return cos
+        """Rule-written COs: one per unit (or per group of units), with Bloom levels rising through the course."""
+        from .unitcos import even_groups, unit_cos
+
+        numbers = [u.number for u in s.units] or [1]
+        return unit_cos(s, even_groups(numbers, n) if n < len(numbers) else None)
 
 
 # --------------------------------------------------------------------------- Mapper

@@ -3,7 +3,9 @@
     pip install -r requirements.txt
     streamlit run app.py
 
-Works fully offline in "Rules only" mode. Choose Ollama for a free local model, or an API provider.
+One flow for teachers: upload or paste the syllabus -> one CO per unit is written with rising Bloom
+levels (or paste your own) -> the CO-PO mapping updates as you edit -> a unit-wise lecture plan ->
+download Excel and PDF. Works fully offline with the rule engine; a model is optional.
 """
 
 from __future__ import annotations
@@ -20,44 +22,56 @@ import streamlit as st
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1])]
 
-from copo.agents import COWriterAgent, MapperAgent, ReaderAgent, ReviewerAgent, explain_cell, review_loop  # noqa: E402
+from copo.agents import MapperAgent, ReaderAgent, ReviewerAgent, explain_cell, review_loop  # noqa: E402
 from copo.attainment import AttainmentConfig, compute, read_marks, read_question_map, read_survey  # noqa: E402
-from copo.bloom import LEVEL_NAMES, check_co, classify  # noqa: E402
+from copo.bloom import LEVEL_NAMES  # noqa: E402
 from copo.compare import compare, read_matrix_csv  # noqa: E402
-from copo.coursefile import audit_many, faculty_matrix, read_course_file  # noqa: E402
+from copo.credits import AFFILIATION, AUTHOR, CAUTION, EMAIL, YEAR  # noqa: E402
 from copo.export_excel import write_excel  # noqa: E402
 from copo.export_pdf import write_pdf  # noqa: E402
 from copo.frameworks import FRAMEWORKS, get_framework, load_psos  # noqa: E402
+from copo.lecture_plan import DEFAULT_TOTAL, Lecture, allocate, make_plan, to_csv, unit_summary  # noqa: E402
 from copo.model import CoPoMatrix, Course, CourseOutcome  # noqa: E402
 from copo.review import review  # noqa: E402
-from copo.rgpv import parse_library  # noqa: E402
 from copo.scale import Scale  # noqa: E402
 from copo.sparsity import SparsityPolicy, density  # noqa: E402
-from copo.syllabus import Syllabus, Unit, read_text  # noqa: E402
-from copo.units import check as check_units  # noqa: E402
-from copo.units import parse_links, suggest  # noqa: E402
+from copo.syllabus import Syllabus, Unit, _split_topics, read_text  # noqa: E402
+from copo.unitcos import (  # noqa: E402
+    advice,
+    format_groups,
+    parse_groups,
+    rising_levels,
+    split_statements,
+    top_level,
+    unit_cos,
+)
+from copo.units import parse_unit_list, suggest  # noqa: E402
 
 from agentcore.llm import AnthropicLLM, OllamaLLM, OpenAICompatLLM  # noqa: E402
 
 SAMPLES = HERE / "data" / "samples"
+EXAMPLE = SAMPLES / "CS301_data_structures_syllabus.txt"
 # In the browser version (stlite on GitHub Pages) Python runs in the tab itself: no installation, files
 # stay on the teacher's computer, and only the offline rule engine is offered.
 IN_BROWSER = sys.platform == "emscripten"
-SAMPLE_COURSES = {
-    "CS301 Data Structures": "CS301_data_structures_syllabus.txt",
-    "CS402 Software Engineering": "CS402_software_engineering_syllabus.txt",
-}
 CELL_COLORS = {3: ("#1B7837", "white"), 2: ("#7FBF7B", "black"), 1: ("#D9F0D3", "black")}
 LABEL_COLORS = {"H": CELL_COLORS[3], "L": CELL_COLORS[2], "3": CELL_COLORS[3], "2": CELL_COLORS[2], "1": CELL_COLORS[1]}
 TYPES = ["theory", "theory+lab", "lab", "project"]
+TYPE_NAMES = {"theory": "Theory", "theory+lab": "Theory with lab", "lab": "Lab only", "project": "Project"}
 
-st.set_page_config(page_title="CO-PO Mapper", layout="wide")
+st.set_page_config(page_title="CO-PO Mapper", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(
     """
     <style>
-      .block-container {padding-top: 1.6rem; max-width: 1400px;}
+      .block-container {padding-top: 1.4rem; max-width: 1400px;}
       h1 {color: #1F3A5F; margin-bottom: 0;}
-      .subtitle {color: #555; margin-top: 0; margin-bottom: 1rem;}
+      .subtitle {color: #555; margin-top: 0; margin-bottom: 0.8rem;}
+      .caution {background: #F2F5F9; border-left: 4px solid #1F3A5F; padding: 0.55rem 0.9rem; color: #33404F;
+                font-size: 0.93rem; border-radius: 4px; margin-bottom: 0.8rem;}
+      .footer {text-align: center; color: #6B7480; font-size: 0.85rem; margin-top: 2.5rem; padding-top: 0.8rem;
+               border-top: 1px solid #E3E8EF; line-height: 1.5;}
+      .footer a {color: #1F3A5F;}
+      .step {color: #1F3A5F; font-weight: 700; font-size: 1.15rem; margin: 0.6rem 0 0.2rem 0;}
       div[data-testid="stMetricValue"] {color: #1F3A5F;}
     </style>
     """,
@@ -65,279 +79,289 @@ st.markdown(
 )
 
 ss = st.session_state
-ss.setdefault("syllabus", None)
-ss.setdefault("cos", [])
-ss.setdefault("matrix", None)
-ss.setdefault("issues", [])
-ss.setdefault("attainment", None)
-ss.setdefault("log", [])
-ss.setdefault("coursefile", None)  # a department course file (.docx), when one was loaded
-ss.setdefault("library", None)
-ss.setdefault("unit_links", {})  # CO id -> unit numbers (the Unit-to-CO table)  # courses parsed from a university scheme-and-syllabus book
+for key, value in {"syllabus": None, "cos": [], "matrix": None, "matrix_sig": None, "issues": [], "attainment": None,
+                   "log": [], "editor_v": 0, "upload_id": None, "lectures": [], "lec_sig": None}.items():
+    ss.setdefault(key, value)
 
 
 def log(msg: str) -> None:
     ss.log.append(msg)
 
 
-# --------------------------------------------------------------------------- sidebar
+def step(text: str) -> None:
+    st.markdown(f'<p class="step">{text}</p>', unsafe_allow_html=True)
 
-with st.sidebar:
-    st.header("Settings")
-    fw_key = st.radio(
-        "Programme Outcomes",
-        list(FRAMEWORKS),
-        format_func=lambda k: {"nba2024": "NBA 2024+ (11 POs)", "nba2015": "NBA up to 2023 (12 POs)"}[k],
-        help="NBA's SAR format from August 2024 uses 11 POs aligned with GAPC 2021. Older SARs use 12.",
-    )
-    default_psos = "\n".join(st.session_state.get("psos_from_file") or load_psos(SAMPLES / "psos_cse.json"))
-    psos_text = st.text_area("Programme Specific Outcomes (one per line)", default_psos, height=150)
-    psos = [p.strip() for p in psos_text.splitlines() if p.strip()]
-
-    st.divider()
-    scale_kind = st.radio(
-        "Mapping scale", ["HL", "123"],
-        format_func=lambda k: {"HL": "High / Low", "123": "3 / 2 / 1 (NBA SAR)"}[k],
-        help="High/Low forces a clear decision on every cell. The engine still reasons on 1-3 and drops slight links.",
-    )
-    low_value = 2
-    if scale_kind == "HL":
-        low_value = st.radio("Number written for Low", [2, 1], horizontal=True,
-                             help="Used in averages and attainment. Most two-level course files write Low as 2.")
-    scale = Scale(scale_kind, low_value)
-    sparse = st.checkbox("Keep the matrix sparse", value=True,
-                         help="No PO mapped by every CO, and a cap on POs and PSOs per CO; the weakest links go first.")
-    policy = None
-    if sparse:
-        c1, c2 = st.columns(2)
-        policy = SparsityPolicy(max_pos=c1.number_input("Max POs per CO", 1, 12, 4),
-                                max_psos=c2.number_input("Max PSOs per CO", 0, 4, 2))
-
-    st.divider()
-    providers = ["Rules only (offline, free)", "Ollama (local, free)", "OpenAI-compatible API", "Anthropic API"]
-    provider = st.selectbox(
-        "Model",
-        providers[:1] if IN_BROWSER else providers,
-        help="Rules only needs no model and is fully reproducible. A model adds judgement for unusual COs and PSOs."
-        + (" The browser version offers rules only; install the app to use a model." if IN_BROWSER else ""),
-    )
-    llm = None
-    if provider.startswith("Ollama"):
-        model = st.text_input("Ollama model", "qwen3:8b")
-        host = st.text_input("Ollama host", "http://localhost:11434")
-        llm = OllamaLLM(model, host=host)
-    elif provider.startswith("OpenAI"):
-        base = st.text_input("Base URL", "https://api.openai.com/v1")
-        model = st.text_input("Model name", "")
-        key = st.text_input("API key", type="password")
-        llm = OpenAICompatLLM(model, base_url=base, api_key=key) if model else None
-    elif provider.startswith("Anthropic"):
-        model = st.text_input("Model name", "claude-haiku-5-5")
-        key = st.text_input("API key", type="password")
-        llm = AnthropicLLM(model, api_key=key) if key else None
-    if provider != "Rules only (offline, free)" and llm is None:
-        st.warning("Fill in the model details to use it. Until then the app uses rules only.")
-    review_rounds = st.slider("Reviewer rounds", 0, 3, 2)
-    st.caption("Running in your browser: files and marks never leave this computer." if IN_BROWSER
-               else "Student marks never leave this computer in Rules only or Ollama mode.")
-
-framework = get_framework(fw_key, psos)
 
 st.title("CO-PO Mapper")
 st.markdown(
-    '<p class="subtitle">Course Outcomes to Programme Outcomes for NBA files: Bloom-checked COs, '
-    "justified mappings, reviewer checks, attainment, and Excel/PDF export.</p>",
+    '<p class="subtitle">Upload your syllabus. Course Outcomes with Bloom\'s levels, the CO-PO mapping and a '
+    "lecture plan are ready in seconds, and you can change anything.</p>",
     unsafe_allow_html=True,
 )
+st.markdown(f'<div class="caution">{CAUTION}</div>', unsafe_allow_html=True)
 
-tabs = st.tabs(["1. Syllabus", "2. Course Outcomes", "3. Mapping", "4. Attainment", "5. Compare", "6. Audit", "7. Export"])
+# --------------------------------------------------------------------------- settings
 
-# --------------------------------------------------------------------------- 1 syllabus
+with st.expander("Settings: POs, PSOs and mapping scale (the defaults suit most NBA files)"):
+    a, b = st.columns(2)
+    with a:
+        fw_key = st.radio(
+            "Programme Outcomes",
+            list(FRAMEWORKS),
+            format_func=lambda k: {"nba2024": "NBA 2024 onwards (11 POs)", "nba2015": "NBA up to 2023 (12 POs)"}[k],
+            help="NBA's SAR format from August 2024 uses 11 POs. Older files use 12.",
+        )
+        scale_kind = st.radio("Mapping scale", ["HL", "123"],
+                              format_func=lambda k: {"HL": "High / Low", "123": "3 / 2 / 1"}[k], horizontal=True)
+        low_value = 2
+        if scale_kind == "HL":
+            low_value = st.radio("Number written for Low", [2, 1], horizontal=True,
+                                 help="Used in averages and attainment. Most High/Low files write Low as 2.")
+        sparse = st.checkbox("Keep the mapping selective", value=True,
+                             help="No PO is mapped by every CO, and each CO maps only its strongest POs.")
+        policy = None
+        if sparse:
+            c1, c2 = st.columns(2)
+            policy = SparsityPolicy(max_pos=c1.number_input("Most POs per CO", 1, 12, 4),
+                                    max_psos=c2.number_input("Most PSOs per CO", 0, 4, 2))
+    with b:
+        psos_text = st.text_area("Programme Specific Outcomes (PSOs), one per line",
+                                 "\n".join(load_psos(SAMPLES / "psos_cse.json")), height=170,
+                                 help="Replace these with your department's PSOs.")
+        providers = ["Rules only (offline, free)", "Ollama (local, free)", "OpenAI-compatible API", "Anthropic API"]
+        provider = providers[0]
+        llm = None
+        if not IN_BROWSER:
+            provider = st.selectbox("Model (optional)", providers,
+                                    help="Rules only needs nothing else and gives the same answer every time.")
+            if provider.startswith("Ollama"):
+                llm = OllamaLLM(st.text_input("Ollama model", "qwen3:8b"), host=st.text_input("Ollama host", "http://localhost:11434"))
+            elif provider.startswith("OpenAI"):
+                base, model = st.text_input("Base URL", "https://api.openai.com/v1"), st.text_input("Model name", "")
+                key = st.text_input("API key", type="password")
+                llm = OpenAICompatLLM(model, base_url=base, api_key=key) if model else None
+            elif provider.startswith("Anthropic"):
+                model, key = st.text_input("Model name", "claude-haiku-5-5"), st.text_input("API key", type="password")
+                llm = AnthropicLLM(model, api_key=key) if key else None
+    st.caption("Everything runs in your browser: your files never leave this computer." if IN_BROWSER
+               else "In Rules only or Ollama mode nothing leaves this computer.")
+
+psos = [p.strip() for p in psos_text.splitlines() if p.strip()]
+scale = Scale(scale_kind, low_value)
+framework = get_framework(fw_key, psos)
+
+
+# --------------------------------------------------------------------------- state helpers
+
+
+def unit_numbers() -> list[int]:
+    return [u.number for u in ss.syllabus.units] if ss.syllabus else []
+
+
+def unit_texts() -> dict[int, str]:
+    return {u.number: u.text for u in ss.syllabus.units} if ss.syllabus else {}
+
+
+def write_cos() -> None:
+    """One CO per group of units, rising Bloom levels."""
+    groups = parse_groups(ss.get("groups_text", ""), unit_numbers())
+    ss.cos = unit_cos(ss.syllabus, groups)
+    ss.editor_v += 1
+
+
+def use_own(statements: list[str]) -> None:
+    cos = [CourseOutcome.make(f"CO{i}", t) for i, t in enumerate(statements, 1)]
+    links = suggest(cos, unit_texts()) if unit_texts() else {}
+    for c in cos:
+        c.units = list(links.get(c.id, []))
+    ss.cos = cos
+    ss.editor_v += 1
+
+
+def load(s: Syllabus) -> None:
+    if not s.units:
+        s.units = [Unit(1, s.title or "Unit 1", [])]
+    ss.syllabus = s
+    ss.groups_text = ", ".join(str(u.number) for u in s.units)
+    ss.co_mode = "auto"
+    ss.attainment, ss.lectures, ss.lec_sig = None, [], None
+    for k in [k for k in ss if str(k).startswith(("lec_units", "lec_table", "units_editor"))]:
+        del ss[k]
+    write_cos()
+
+
+def unit_rows(df: pd.DataFrame) -> list[tuple]:
+    """The units table in a form that ignores dtype changes (8 vs 8.0, None vs NaN)."""
+    def clean(v):
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return ""
+        return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v).strip()
+
+    return [tuple(clean(r[c]) for c in ("Unit", "Title", "Topics", "Hours")) for _, r in df.iterrows()]
+
+
+def read_upload(up) -> Syllabus:
+    with tempfile.NamedTemporaryFile(suffix=Path(up.name).suffix, delete=False) as f:
+        f.write(up.getvalue())
+    return ReaderAgent(llm, log).read(read_text(f.name), is_text=True)
+
+
+# --------------------------------------------------------------------------- tabs
+
+tabs = st.tabs(["1. Syllabus and COs", "2. Mapping details", "3. Lecture plan", "4. Download", "5. Attainment (optional)"])
 
 with tabs[0]:
-    left, right = st.columns([1, 1])
-    with left:
-        source = st.radio(
-            "Start from", ["Syllabus file", "Department course file (.docx)", "University syllabus book", "Sample"],
-            horizontal=True, key="source",
-            help="A course file brings its own COs, PSOs, lab experiments and existing mapping. A syllabus book is the "
-                 "university's scheme-and-syllabus PDF as text; pick a course by its code.",
-        )
-        text, chosen = "", None
-        if source == "Syllabus file":
-            up = st.file_uploader("Upload a syllabus", type=["pdf", "docx", "txt", "md"])
-        elif source == "Department course file (.docx)":
-            up = st.file_uploader("Upload a course file", type=["docx"], key="cf_up")
-        elif source == "University syllabus book":
-            up = st.file_uploader("Scheme and syllabus as text (.txt)", type=["txt"], key="lib_up",
-                                  help="Convert the PDF with `pdftotext -layout`, or save it as text.")
-            if up is not None and (ss.library is None or ss.library[0] != up.name):
-                ss.library = (up.name, parse_library(up.getvalue().decode("utf-8", "replace")))
-            if ss.library:
-                courses = ss.library[1]
-                st.caption(f"{len(courses)} courses found.")
-                chosen = st.selectbox("Course", range(len(courses)), format_func=lambda i: courses[i].key, key="lib_pick")
-        else:
-            up = None
-            sample = st.selectbox("Sample", list(SAMPLE_COURSES), key="sample")
-        if st.button("Read", type="primary", key="read"):
-            ss.coursefile = None
-            if source == "Department course file (.docx)" and up is not None:
-                with tempfile.NamedTemporaryFile(suffix=".docx", delete=False) as f:
-                    f.write(up.getvalue())
-                cf = read_course_file(f.name)
-                ss.coursefile = cf
-                units = [Unit(i, u[:60], [u]) for i, u in enumerate(cf.units, 1)]
-                ss.syllabus = Syllabus(cf.code, cf.subject, "", "theory+lab" if cf.experiments else "theory", units,
-                                       list(cf.cos), experiments=list(cf.experiments))
-                if cf.psos:
-                    st.session_state["psos_from_file"] = cf.psos
-                st.success(f"Read {len(cf.cos)} COs, {len(cf.psos)} PSOs, {len(cf.experiments)} lab experiments and "
-                           f"{len(cf.po_map)} rows of the existing mapping. Set the PO framework to 12 POs if the file uses them.")
-            elif source == "University syllabus book" and chosen is not None:
-                ss.syllabus = ss.library[1][chosen].syllabus
-                st.success(f"Loaded {ss.syllabus.code} with {len(ss.syllabus.units)} units"
-                           + (f" and {len(ss.syllabus.outcomes)} COs." if ss.syllabus.outcomes else "; draft COs on the next tab."))
-            else:
-                if source == "Syllabus file" and up is not None:
-                    with tempfile.NamedTemporaryFile(suffix=Path(up.name).suffix, delete=False) as f:
-                        f.write(up.getvalue())
-                    text = read_text(f.name)
-                elif source == "Sample":
-                    text = (SAMPLES / SAMPLE_COURSES[sample]).read_text(encoding="utf-8")
-                if text:
-                    ss.syllabus = ReaderAgent(llm, log).read(text, is_text=True)
-                    st.success(f"Read {len(ss.syllabus.units)} units and {len(ss.syllabus.outcomes)} course outcomes.")
-                else:
-                    st.error("Upload a file or choose a sample.")
-            if ss.syllabus:
-                ss.cos = [CourseOutcome.make(f"CO{i}", t) for i, t in enumerate(ss.syllabus.outcomes, 1)]
-                ss.unit_links = {co: sorted(u) for co, u in ss.coursefile.unit_links.items()} if ss.coursefile else {}
-                ss.pop("unit_editor", None)
-                ss.matrix, ss.attainment = None, None
-    s = ss.syllabus
-    with right:
-        if s:
-            s.code = st.text_input("Course code", s.code)
-            s.title = st.text_input("Course title", s.title)
-            s.course_type = st.selectbox(
-                "Course type", TYPES, TYPES.index(s.course_type) if s.course_type in TYPES else 0,
-                help="Lab and project courses legitimately map to investigation, tools, teamwork and communication. "
-                     "theory+lab uses only the lab experiments that match a CO.",
+    step("Step 1. Your syllabus")
+    up_col, paste_col = st.columns([1, 1])
+    with up_col:
+        up = st.file_uploader("Upload the syllabus (PDF, Word or text)", type=["pdf", "docx", "txt", "md"], key="syl_up")
+        if up is not None and ss.upload_id != (up.name, up.size):
+            ss.upload_id = (up.name, up.size)
+            try:
+                load(read_upload(up))
+            except Exception as exc:  # noqa: BLE001 - tell the teacher in plain words
+                st.error(f"Could not read this file ({exc}). Copy the syllabus text and paste it on the right instead.")
+        if st.button("No syllabus at hand? Try an example", key="example"):
+            ss.upload_id = None
+            load(ReaderAgent(llm, log).read(EXAMPLE.read_text(encoding="utf-8"), is_text=True))
+    with paste_col:
+        pasted = st.text_area("...or paste the syllabus text", height=110, key="paste",
+                              placeholder="UNIT I  Introduction: ...\nUNIT II  ...")
+        if st.button("Read the pasted text", key="read_paste", disabled=not pasted.strip()):
+            load(ReaderAgent(llm, log).read(pasted, is_text=True))
+
+    s: Syllabus | None = ss.syllabus
+    if not s:
+        st.info("Upload or paste a syllabus to begin. The app finds the units (Unit I, Unit 2, Module 3...) and "
+                "writes one Course Outcome for each.")
+    else:
+        c1, c2, c3 = st.columns([1, 2, 1])
+        s.code = c1.text_input("Course code", s.code)
+        s.title = c2.text_input("Course name", s.title)
+        s.course_type = c3.selectbox("Course type", TYPES, TYPES.index(s.course_type) if s.course_type in TYPES else 0,
+                                     format_func=TYPE_NAMES.get,
+                                     help="Lab and project courses may also map to investigation, tools and teamwork.")
+        ss.course = Course(s.code, s.title, s.course_type, "", "", "")
+
+        with st.expander(f"Units found: {len(s.units)} (open to check or correct them)",
+                         expanded=len(s.units) <= 1):
+            st.caption("Fix a title or topic here if the file was read wrongly. Separate topics with commas or semicolons. "
+                       "Add a row for a missing unit.")
+            udf = pd.DataFrame([{"Unit": u.number, "Title": u.title, "Topics": "; ".join(u.topics), "Hours": u.hours}
+                                for u in s.units])
+            edited_units = st.data_editor(
+                udf, hide_index=True, width="stretch", num_rows="dynamic", key=f"units_editor_{ss.editor_v}",
+                column_config={"Unit": st.column_config.NumberColumn(width=60, min_value=1, step=1),
+                               "Title": st.column_config.TextColumn(width=260),
+                               "Topics": st.column_config.TextColumn(width=700),
+                               "Hours": st.column_config.NumberColumn(width=70, min_value=0, step=1)},
             )
-            program = st.text_input("Programme (optional)", "B.Tech. Computer Science and Engineering")
-            year = st.text_input("Academic year (optional)", "")
-            ss.course = Course(s.code, s.title, s.course_type, program, "", year)
-    if s and s.units:
-        st.subheader("Units")
-        st.dataframe(
-            pd.DataFrame([{"Unit": u.number, "Title": u.title, "Hours": u.hours or "", "Topics": "; ".join(u.topics)} for u in s.units]),
-            hide_index=True,
-            width="stretch",
-        )
+            new_units = []
+            unchanged = unit_rows(edited_units) == unit_rows(udf)
+            for _, r in ([] if unchanged else edited_units.iterrows()):
+                if pd.isna(r["Unit"]) and not str(r["Title"] or "").strip():
+                    continue
+                n = int(r["Unit"]) if not pd.isna(r["Unit"]) else len(new_units) + 1
+                topics = [t for t in _split_topics(str(r["Topics"] or "")) if t != "nan"]
+                hours = int(r["Hours"]) if not pd.isna(r["Hours"]) and r["Hours"] else None
+                new_units.append(Unit(n, str(r["Title"] or f"Unit {n}"), topics, hours))
+            if not unchanged and new_units:
+                s.units = new_units
+                ss.groups_text = ", ".join(str(u.number) for u in new_units)
+                if ss.get("co_mode", "auto") == "auto":
+                    write_cos()
+                st.rerun()
 
-# --------------------------------------------------------------------------- 2 COs
+        step("Step 2. Course Outcomes")
+        mode = st.radio("COs", ["auto", "own"], key="co_mode", horizontal=True, label_visibility="collapsed",
+                        format_func=lambda k: {"auto": "Write them for me (one per unit)",
+                                               "own": "I will write or paste my own"}[k])
+        if mode == "auto":
+            g1, g2 = st.columns([2, 1])
+            g1.text_input("Units for each CO", key="groups_text",
+                          help="One CO per entry. Write 1-2, 3, 4, 5 to make Units 1 and 2 a single CO.")
+            g2.write("")
+            g2.write("")
+            if g2.button("Write the COs again", key="rewrite"):
+                write_cos()
+            if format_groups(parse_groups(ss.groups_text, unit_numbers())) != format_groups([c.units for c in ss.cos if c.units]) \
+                    and len(ss.cos) and all(c.units for c in ss.cos):
+                write_cos()
+            if s.outcomes:
+                st.caption(f"This syllabus also lists {len(s.outcomes)} COs of its own. Choose \"I will write or paste "
+                           "my own\" to use them.")
+            st.caption("Levels rise through the course: Unit 1 at Understand (L2), the last unit at Evaluate (L5) or "
+                       "Create (L6). These are good drafts; read them and edit any CO in the table below.")
+        else:
+            prefill = "\n".join(s.outcomes) if s.outcomes else "\n".join(c.statement for c in ss.cos)
+            own = st.text_area("Your COs, one per line (numbering such as CO1: is removed)", prefill, height=150, key="own_text")
+            if st.button("Use these COs", type="primary", key="use_own"):
+                use_own(split_statements(own))
 
-with tabs[1]:
-    if not ss.syllabus:
-        st.info("Read a syllabus first, or type your COs below.")
-    c1, c2, c3 = st.columns(3)
-    if c1.button("Draft COs from the units", disabled=not (ss.syllabus and ss.syllabus.units)):
-        ss.cos = COWriterAgent(llm, log).draft(ss.syllabus)
-        ss.unit_links = {c.id: list(c.units) for c in ss.cos if c.units}
-        ss.pop("unit_editor", None)
-        st.toast("Drafted COs" + (" with the model" if llm else " from templates; edit them"))
-    if c2.button("Improve wording with the model", disabled=llm is None or not ss.cos):
-        ss.cos = COWriterAgent(llm, log).from_statements([c.statement for c in ss.cos], improve=True)
-    if c3.button("Add an empty CO"):
-        ss.cos = ss.cos + [CourseOutcome(f"CO{len(ss.cos) + 1}", "")]
+        if ss.cos:
+            expected = rising_levels(len(ss.cos), top_level(s, s.units[-1:]))
+            rows = [{"CO": c.id, "Units": ", ".join(map(str, c.units)), "Course Outcome": c.statement,
+                     "Bloom level": f"L{c.bloom_level} {LEVEL_NAMES.get(c.bloom_level, '?')}" if c.bloom_level else "?",
+                     "Suggestion": advice(c.statement, expected[i] if mode == "own" else None) or "OK"}
+                    for i, c in enumerate(ss.cos)]
+            edited = st.data_editor(
+                pd.DataFrame(rows), hide_index=True, width="stretch", num_rows="dynamic", key=f"co_editor_{ss.editor_v}",
+                column_config={
+                    "CO": st.column_config.TextColumn(width=55, disabled=True),
+                    "Units": st.column_config.TextColumn(width=70, help="Units this CO covers, e.g. 1-2"),
+                    "Course Outcome": st.column_config.TextColumn(width=640, help="Start with one action verb."),
+                    "Bloom level": st.column_config.TextColumn(width=110, disabled=True,
+                                                               help="Found from the first verb. Change the verb to change the level."),
+                    "Suggestion": st.column_config.TextColumn(width=300, disabled=True),
+                },
+            )
+            new = []
+            for _, r in edited.iterrows():
+                text = str(r["Course Outcome"] or "").strip()
+                if text and text != "nan":
+                    co = CourseOutcome.make(f"CO{len(new) + 1}", text, parse_unit_list(str(r["Units"] or "")))
+                    new.append(co)
+            if [(c.statement, c.units) for c in new] != [(c.statement, c.units) for c in ss.cos]:
+                ss.cos = new
+                ss.editor_v += 1
+                st.rerun()
+            with st.container(border=True):
+                st.markdown("\n".join(
+                    f"- **{c.id}** ({c.bloom_tag}; Unit {', '.join(map(str, c.units)) or '?'}): {c.statement}"
+                    + (f"  \n  :orange[Suggestion: {r['Suggestion']}]" if r["Suggestion"] != "OK" else "")
+                    for c, r in zip(ss.cos, rows, strict=False)))
+            covered = {n for c in ss.cos for n in c.units}
+            missing = [n for n in unit_numbers() if n not in covered]
+            if missing:
+                st.warning(f"Unit {', '.join(map(str, missing))} is not covered by any CO. Add it in the Units column.")
+            weak = sum(r["Suggestion"] != "OK" for r in rows)
+            if weak:
+                st.caption(f"{weak} CO(s) have a suggestion. Edit the wording in the table; the mapping updates at once.")
 
-    rows = [{"CO": c.id, "Statement": c.statement, "Bloom level": c.bloom_level} for c in ss.cos] or [
-        {"CO": "CO1", "Statement": "", "Bloom level": 0}
-    ]
-    edited = st.data_editor(
-        pd.DataFrame(rows),
-        hide_index=True,
-        width="stretch",
-        num_rows="dynamic",
-        column_config={
-            "CO": st.column_config.TextColumn(width=70),
-            "Statement": st.column_config.TextColumn(width=760),
-            "Bloom level": st.column_config.SelectboxColumn(
-                width=110, options=[0, 1, 2, 3, 4, 5, 6], help="Detected from the verbs; change it if you disagree. 0 = detect again."
-            ),
-        },
-        key="co_editor",
-    )
-    new_cos = []
-    for _, r in edited.iterrows():
-        text = str(r["Statement"] or "").strip()
-        if text:
-            lvl = int(r["Bloom level"] or 0)
-            auto = classify(text)
-            new_cos.append(CourseOutcome(str(r["CO"]).strip() or f"CO{len(new_cos) + 1}", text, lvl or auto.level, auto.verb))
-    for c in new_cos:
-        c.units = list(ss.unit_links.get(c.id, []))
-    ss.cos = new_cos
+# --------------------------------------------------------------------------- mapping (always up to date)
 
-    unit_texts = {u.number: u.text for u in ss.syllabus.units} if ss.syllabus else {}
-    if ss.cos and unit_texts:
-        st.subheader("Units covered by each CO")
-        st.caption("Tick every unit that teaches a CO. One CO can cover several units (Units 1 and 2 -> CO1), and one "
-                   "unit can feed several COs. The mapper reads the content of each CO's units as evidence, and the "
-                   "reviewer flags units no CO covers.")
-        b1, b2, b3 = st.columns([1, 1, 3])
-        if b1.button("Suggest links", key="suggest_units", help="Compare each CO with each unit's content."):
-            for c in ss.cos:
-                c.units = []
-            ss.unit_links = suggest(ss.cos, unit_texts, keep_existing=False)
-            ss.pop("unit_editor", None)
-            st.rerun()
-        if b2.button("Clear", key="clear_units"):
-            ss.unit_links = {}
-            ss.pop("unit_editor", None)
-            st.rerun()
-        typed = b3.text_input("...or type them", "", placeholder="CO1: 1-2; CO2: 3; CO3: 3,4", key="units_text")
-        if typed and st.button("Apply typed links", key="apply_units"):
-            ss.unit_links.update(parse_links(typed))
-            ss.pop("unit_editor", None)
-            st.rerun()
-        grid = pd.DataFrame([
-            {"Unit": n, "Content": unit_texts[n][:90], **{c.id: n in c.units for c in ss.cos}} for n in sorted(unit_texts)
-        ])
-        cfg = {"Unit": st.column_config.NumberColumn(width=60, disabled=True),
-               "Content": st.column_config.TextColumn(width=520, disabled=True)}
-        cfg.update({c.id: st.column_config.CheckboxColumn(c.id, width=60) for c in ss.cos})
-        edited_units = st.data_editor(grid, hide_index=True, width="stretch", column_config=cfg, key="unit_editor")
-        ss.unit_links = {c.id: [int(r["Unit"]) for _, r in edited_units.iterrows() if bool(r.get(c.id))] for c in ss.cos}
-        for c in ss.cos:
-            c.units = list(ss.unit_links.get(c.id, []))
-        for sev, where, msg in check_units(ss.cos, sorted(unit_texts)):
-            (st.warning if sev != "info" else st.info)(f"**{where}** {msg}".strip())
 
-    if ss.cos:
-        st.subheader("Bloom's level and wording check")
-        checks = [
-            {"CO": co.id, "Bloom level": f"L{co.bloom_level} {LEVEL_NAMES.get(co.bloom_level, '?')}",
-             "Action verbs": ", ".join(classify(co.statement).verbs) or "-",
-             "Wording": "; ".join(check_co(co.statement)) or "OK"}
-            for co in ss.cos
-        ]
-        bad = sum(c["Wording"] != "OK" for c in checks)
-        (st.warning if bad else st.success)(f"{bad} of {len(checks)} COs need rewording." if bad else "All COs pass the wording checks.")
-        st.dataframe(
-            pd.DataFrame(checks).style.map(lambda v: "" if v == "OK" else "color: #9C2B23", subset=["Wording"]),
-            hide_index=True, width="stretch",
-        )
+def signature() -> str:
+    c = ss.get("course")
+    return repr((fw_key, tuple(psos), scale_kind, low_value, policy and (policy.max_pos, policy.max_psos),
+                 c and (c.code, c.title, c.course_type), [(x.id, x.statement, tuple(x.units)) for x in ss.cos],
+                 sorted(unit_texts().items()), provider, llm is not None))
 
-# --------------------------------------------------------------------------- 3 mapping
+
+def run_mapping() -> None:
+    ss.log = []
+    labs = list(getattr(ss.syllabus, "experiments", []) or [])
+    course = ss.get("course") or Course("", "")
+    mapper = MapperAgent(framework, llm, log, scale=scale, lab_experiments=labs, unit_texts=unit_texts())
+    m = mapper.map(course, ss.cos)
+    ss.issues = review_loop(m, mapper, ReviewerAgent(llm, log), rounds=2, log=log, sparsity=policy)
+    ss.matrix, ss.matrix_sig, ss.attainment = m, signature(), None
 
 
 def styled_matrix(m: CoPoMatrix) -> pd.io.formats.style.Styler:
-    data = {o.id: [m.label(c.id, o.id) for c in m.cos] for o in m.outcomes}
-    df = pd.DataFrame(data, index=[c.id for c in m.cos])
+    df = pd.DataFrame({o.id: [m.label(c.id, o.id) for c in m.cos] for o in m.outcomes}, index=[c.id for c in m.cos])
     avgs = m.averages()
-    df.loc["Avg"] = [f"{avgs[o.id]:.2f}" if avgs[o.id] is not None else "-" for o in m.outcomes]
+    df.loc["Average"] = [f"{avgs[o.id]:.2f}" if avgs[o.id] is not None else "-" for o in m.outcomes]
 
     def color(v):
         if v in LABEL_COLORS:
@@ -348,254 +372,221 @@ def styled_matrix(m: CoPoMatrix) -> pd.io.formats.style.Styler:
     return df.style.map(color)
 
 
-with tabs[2]:
-    if not ss.cos:
-        st.info("Add course outcomes first.")
+if ss.cos and ss.matrix_sig != signature():
+    if llm is None:
+        with st.spinner("Mapping..."):
+            run_mapping()
     else:
-        course = ss.get("course") or Course(getattr(ss.syllabus, "code", ""), getattr(ss.syllabus, "title", ""))
-        if st.button("Map COs to POs and PSOs", type="primary", key="map"):
-            ss.log = []
-            with st.spinner("Mapping and reviewing..."):
-                labs = list(getattr(ss.syllabus, "experiments", []) or [])
-                uts = {u.number: u.text for u in ss.syllabus.units} if ss.syllabus else {}
-                if uts and not any(c.units for c in ss.cos):  # nobody filled the Unit-to-CO table: suggest it
-                    ss.unit_links = suggest(ss.cos, uts)
-                    for c in ss.cos:
-                        c.units = list(ss.unit_links.get(c.id, []))
-                    ss.pop("unit_editor", None)
-                    st.toast("Suggested which units each CO covers; check them on the Course Outcomes tab.")
-                mapper = MapperAgent(framework, llm, log, scale=scale, lab_experiments=labs, unit_texts=uts)
-                m = mapper.map(course, ss.cos)
-                ss.issues = review_loop(m, mapper, ReviewerAgent(llm, log), rounds=review_rounds, log=log, sparsity=policy)
-                ss.matrix, ss.attainment = m, None
-            if llm is not None:
-                st.caption(f"Model calls: {llm.calls}, tokens in/out: {llm.usage.input_tokens}/{llm.usage.output_tokens}")
-        m: CoPoMatrix | None = ss.matrix
+        ss.matrix = None  # a model costs time and money: map only when asked
+m: CoPoMatrix | None = ss.matrix
+
+with tabs[0]:
+    if ss.cos:
+        step("Step 3. CO-PO mapping")
+        if llm is not None and st.button("Map with the model", type="primary", key="map"):
+            with st.spinner("Mapping and reviewing with the model..."):
+                run_mapping()
+            st.rerun()
         if m:
-            st.subheader(f"{m.course.code} {m.course.title}: CO-PO / PSO matrix")
             st.dataframe(styled_matrix(m), width="stretch")
             d = density(m)
-            k = st.columns(3)
-            k[0].metric("POs per CO", f"{d['avg_pos_per_co']:.1f}")
-            k[1].metric("PO cells mapped", f"{d['po_fill']:.0%}")
-            k[2].metric("Columns mapped by every CO", ", ".join(d["full_columns"]) or "none")
-            st.caption(f"{m.scale.legend}. Average is over mapped cells." + (" " + " ".join(m.notes) if m.notes else ""))
+            full = ", ".join(d["full_columns"])
+            st.caption(f"{m.scale.legend}. Each CO maps {d['avg_pos_per_co']:.1f} POs on average. "
+                       + (f"Mapped by every CO: {full}. " if full else "No PO is mapped by every CO. ")
+                       + "The mapping updates whenever you change a CO. See why each cell is mapped on the "
+                       "Mapping details tab, then make the lecture plan and download.")
 
-            with st.expander("Edit strengths by hand"):
-                grid = pd.DataFrame({o.id: [m.label(c.id, o.id) for c in m.cos] for o in m.outcomes}, index=[c.id for c in m.cos])
-                opts = ["-", "L", "H"] if m.scale.kind == "HL" else ["-", "1", "2", "3"]
-                cfg = {o.id: st.column_config.SelectboxColumn(o.id, options=opts, width="small") for o in m.outcomes}
-                new = st.data_editor(grid, column_config=cfg, width="stretch", key="matrix_editor")
-                if st.button("Apply my changes"):
-                    changed = 0
-                    for co in m.cos:
-                        for o in m.outcomes:
-                            v = new.loc[co.id, o.id]
-                            lvl = m.scale.parse(v)
-                            if lvl != m.level(co.id, o.id):
-                                cell = m.cell(co.id, o.id)
-                                cell.level, cell.source = lvl, "faculty"
-                                cell.justification = cell.justification or "Set by faculty."
-                                changed += 1
-                    ss.issues = review(m)
-                    st.success(f"Updated {changed} cells and re-ran the reviewer.")
-                    st.rerun()
+with tabs[1]:
+    if not m:
+        st.info("The mapping appears here once there are COs on the first tab.")
+    else:
+        st.dataframe(styled_matrix(m), width="stretch")
+        left, right = st.columns([3, 2])
+        with left:
+            st.subheader("Why each cell is mapped")
+            for co in m.cos:
+                with st.expander(f"{co.id} ({co.bloom_tag}): {co.statement}"):
+                    rows = [{"PO/PSO": o.id, "Level": m.label(co.id, o.id), "Reason": m.cell(co.id, o.id).justification}
+                            for o in m.outcomes if m.level(co.id, o.id)]
+                    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            a, b = st.columns(2)
+            pick_co = a.selectbox("Explain one cell: CO", [c.id for c in m.cos])
+            pick_o = b.selectbox("PO or PSO", [o.id for o in m.outcomes])
+            st.code(explain_cell(m, pick_co, pick_o), language=None)
+        with right:
+            st.subheader("Checks")
+            if not ss.issues:
+                st.success("No problems found.")
+            for i in ss.issues:
+                where = f"{i.co}/{i.outcome}".strip("/") or "Course"
+                (st.error if i.severity == "error" else st.warning if i.severity == "warning" else st.info)(f"**{where}**: {i.message}")
 
-            left, right = st.columns([3, 2])
-            with left:
-                st.subheader("Justifications")
+        with st.expander("Change a cell by hand"):
+            st.caption("Changes are kept until you edit the COs again, which re-maps the course.")
+            grid = pd.DataFrame({o.id: [m.label(c.id, o.id) for c in m.cos] for o in m.outcomes}, index=[c.id for c in m.cos])
+            opts = ["-", "L", "H"] if m.scale.kind == "HL" else ["-", "1", "2", "3"]
+            cfg = {o.id: st.column_config.SelectboxColumn(o.id, options=opts, width="small") for o in m.outcomes}
+            new = st.data_editor(grid, column_config=cfg, width="stretch", key="matrix_editor")
+            if st.button("Save my changes"):
+                changed = 0
                 for co in m.cos:
-                    with st.expander(f"{co.id} ({co.bloom_tag}): {co.statement}"):
-                        rows = [
-                            {"Outcome": o.id, "Strength": m.label(co.id, o.id), "Justification": m.cell(co.id, o.id).justification, "Source": m.cell(co.id, o.id).source}
-                            for o in m.outcomes
-                            if m.level(co.id, o.id)
-                        ]
-                        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-                st.subheader("Why does a cell have its strength?")
-                a, b = st.columns(2)
-                pick_co = a.selectbox("CO", [c.id for c in m.cos])
-                pick_o = b.selectbox("Outcome", [o.id for o in m.outcomes])
-                st.code(explain_cell(m, pick_co, pick_o), language=None)
-            with right:
-                st.subheader("Reviewer findings")
-                if not ss.issues:
-                    st.success("No open findings.")
-                for i in ss.issues:
-                    where = f"{i.co}/{i.outcome}".strip("/") or "course"
-                    (st.error if i.severity == "error" else st.warning if i.severity == "warning" else st.info)(f"**{where}**: {i.message}")
-                if ss.log:
-                    with st.expander("Agent log"):
-                        st.code("\n".join(ss.log), language=None)
+                    for o in m.outcomes:
+                        lvl = m.scale.parse(new.loc[co.id, o.id])
+                        if lvl != m.level(co.id, o.id):
+                            cell = m.cell(co.id, o.id)
+                            cell.level, cell.source = lvl, "faculty"
+                            cell.justification = cell.justification or "Set by the teacher."
+                            changed += 1
+                ss.issues = review(m)
+                st.success(f"Changed {changed} cells.")
+                st.rerun()
 
-# --------------------------------------------------------------------------- 4 attainment
+        with st.expander("Compare with an existing mapping (optional)"):
+            st.caption("Upload a CSV with columns CO, PO1, PO2, ..., PSO1, ... and H/L, 3/2/1 or - in the cells.")
+            fac_up = st.file_uploader("Existing mapping (CSV)", type=["csv"], key="fac")
+            if fac_up:
+                fac = read_matrix_csv(io.StringIO(fac_up.getvalue().decode("utf-8-sig")))
+                if m.scale.kind == "HL":
+                    fac = {co: {o: m.scale.collapse(v) for o, v in row.items()} for co, row in fac.items()}
+                agree = compare(m, fac)
+                k = st.columns(3)
+                k[0].metric("Cells that agree", f"{agree.exact:.0%}")
+                k[1].metric("Mapped or blank agree", f"{agree.presence:.0%}")
+                k[2].metric("Agreement beyond chance (kappa)", f"{agree.kappa:.2f}")
+                lab = m.scale.label
+                diff = pd.DataFrame({o.id: [f"{lab(m.level(c.id, o.id))} / {lab(fac.get(c.id, {}).get(o.id, 0))}"
+                                            for c in m.cos] for o in m.outcomes}, index=[c.id for c in m.cos])
+                st.dataframe(diff.style.map(lambda v: "" if v.split(" / ")[0] == v.split(" / ")[1] else
+                                            "background-color: #FCE8B2"), width="stretch")
+                st.caption("Each cell shows this app / your file. Yellow cells differ.")
+        if ss.log:
+            with st.expander("Technical log"):
+                st.code("\n".join(ss.log), language=None)
+
+# --------------------------------------------------------------------------- lecture plan
+
+with tabs[2]:
+    if not (ss.syllabus and ss.cos):
+        st.info("The lecture plan appears here once the syllabus and COs are ready.")
+    else:
+        units = ss.syllabus.units
+        total = int(st.columns([1, 3])[0].number_input("Total lectures", 5, 200, DEFAULT_TOTAL, key="lec_total",
+                                    help="54 is common for a 4-credit theory course. Change it to suit yours."))
+        auto = allocate(units, total)
+        basis = "the hours in the syllabus" if all(u.hours for u in units) else "the number of topics in each unit"
+        st.caption(f"Lectures are shared out by {basis}. Change any unit's count in the table.")
+        ukey = "lec_units_" + str(abs(hash((total, tuple((u.number, u.title, len(u.topics)) for u in units)))))
+        per = st.data_editor(
+            pd.DataFrame([{"Unit": u.number, "Title": u.title, "Lectures": auto[u.number]} for u in units]),
+            hide_index=True, key=ukey,
+            column_config={"Unit": st.column_config.NumberColumn(disabled=True, width=60),
+                           "Title": st.column_config.TextColumn(disabled=True, width=380),
+                           "Lectures": st.column_config.NumberColumn(min_value=0, max_value=100, step=1, width=90)},
+        )
+        counts = {int(r["Unit"]): int(r["Lectures"] or 0) for _, r in per.iterrows()}
+        if sum(counts.values()) != total:
+            st.info(f"The units add up to {sum(counts.values())} lectures, not {total}. The plan uses your numbers.")
+        sig = repr((counts, [(u.number, u.topics) for u in units], [(c.id, tuple(c.units), c.bloom_level, c.statement) for c in ss.cos]))
+        if ss.lec_sig != sig:
+            ss.lectures, ss.lec_sig = make_plan(units, ss.cos, total, counts), sig
+        st.subheader(f"Lecture plan: {len(ss.lectures)} lectures")
+        st.caption("Each lecture shows the CO it builds and that CO's Bloom level. You can edit a topic or CO here.")
+        table = st.data_editor(
+            pd.DataFrame([{"Lecture": x.number, "Unit": x.unit, "Topic": x.topic, "CO": x.co, "Bloom level": x.bloom_tag}
+                          for x in ss.lectures]),
+            hide_index=True, width="stretch", key="lec_table_" + str(abs(hash(sig))),
+            column_config={"Lecture": st.column_config.NumberColumn(disabled=True, width=70),
+                           "Unit": st.column_config.NumberColumn(disabled=True, width=55),
+                           "Topic": st.column_config.TextColumn(width=620),
+                           "CO": st.column_config.SelectboxColumn(options=[c.id for c in ss.cos], width=70),
+                           "Bloom level": st.column_config.TextColumn(disabled=True, width=120)},
+        )
+        levels = {c.id: c.bloom_level for c in ss.cos}
+        ss.lectures = [Lecture(int(r["Lecture"]), int(r["Unit"]), str(r["Topic"]), str(r["CO"] or ""),
+                               levels.get(str(r["CO"] or ""), 0)) for _, r in table.iterrows()]
+        with st.expander("Summary by unit"):
+            st.dataframe(pd.DataFrame(unit_summary(ss.lectures, units)), hide_index=True, width="stretch")
+
+# --------------------------------------------------------------------------- download
 
 with tabs[3]:
-    m = ss.matrix
     if not m:
-        st.info("Create the mapping first.")
+        st.info("Downloads appear here once the mapping is ready.")
+    else:
+        stem = (m.course.code or "course").replace(" ", "_")
+        lectures = ss.lectures or (make_plan(ss.syllabus.units, ss.cos) if ss.syllabus else [])
+        with tempfile.TemporaryDirectory() as tmp:
+            x = write_excel(m, Path(tmp) / f"{stem}_CO_PO.xlsx", ss.issues, ss.attainment, lectures=lectures)
+            p = write_pdf(m, Path(tmp) / f"{stem}_CO_PO_report.pdf", ss.issues, ss.attainment, lectures=lectures)
+            xb, pb = x.read_bytes(), p.read_bytes()
+        c1, c2, c3 = st.columns(3)
+        c1.download_button("Excel workbook", xb, f"{stem}_CO_PO.xlsx", type="primary")
+        c2.download_button("PDF report", pb, f"{stem}_CO_PO_report.pdf", type="primary")
+        c3.download_button("Lecture plan (CSV)", to_csv(lectures), f"{stem}_lecture_plan.csv")
+        st.markdown(f'<div class="caution">{CAUTION}</div>', unsafe_allow_html=True)
+        st.markdown("The **Excel workbook** has the CO-PO matrix (with drop-downs and averages that update if you change "
+                    "a cell), the COs with Bloom's levels, the units each CO covers, the lecture plan, the reasons for "
+                    "each mapping and the PO statements. The **PDF** is a ready-to-print report of the same.")
+        with st.expander("For developers"):
+            st.download_button("Mapping as JSON", json.dumps(m.to_dict(), indent=2), f"{stem}_mapping.json")
+
+# --------------------------------------------------------------------------- attainment (optional)
+
+with tabs[4]:
+    if not m:
+        st.info("Make the mapping first.")
     else:
         st.markdown(
-            "Upload a **marks** file (one row per student, one column per question) and a **question map** "
-            "(`question, co, max_marks, component`). Use `ALL` as the CO for an exam reported only as a total, "
-            "and name external exams `SEE`. Templates are on the Export tab."
+            "After the exams, upload the **marks** (one row per student, one column per question) and a "
+            "**question map** (`question, co, max_marks, component`) to see how far each CO and PO was attained. "
+            "Use `ALL` as the CO for an exam reported only as a total, and name the university exam `SEE`."
         )
+        t1, t2 = st.columns(2)
+        t1.download_button("Marks template", (SAMPLES / "CS301_marks.csv").read_bytes(), "marks_template.csv")
+        t2.download_button("Question map template", (SAMPLES / "CS301_question_map.csv").read_bytes(), "question_map_template.csv")
         c1, c2, c3 = st.columns(3)
         marks_up = c1.file_uploader("Marks CSV", type=["csv"])
         qmap_up = c2.file_uploader("Question map CSV", type=["csv"])
         survey_up = c3.file_uploader("Course exit survey CSV (optional)", type=["csv"])
-        use_sample = st.checkbox("Use the CS301 sample marks (60 synthetic students)", value=marks_up is None)
-        with st.expander("Attainment settings", expanded=False):
+        with st.expander("Attainment settings"):
             a1, a2, a3 = st.columns(3)
-            threshold = a1.number_input("Marks threshold (%)", 0.0, 100.0, 60.0, 5.0)
-            l1 = a2.number_input("Level 1 at % students", 0.0, 100.0, 50.0, 5.0)
-            l2 = a2.number_input("Level 2 at % students", 0.0, 100.0, 60.0, 5.0)
-            l3 = a2.number_input("Level 3 at % students", 0.0, 100.0, 70.0, 5.0)
-            w_int = a3.slider("Internal weight in direct attainment", 0.0, 1.0, 0.4, 0.05)
-            w_dir = a3.slider("Direct weight in final attainment", 0.0, 1.0, 0.8, 0.05)
+            threshold = a1.number_input("Pass mark for a question (%)", 0.0, 100.0, 60.0, 5.0)
             target = a1.number_input("Target level", 0.0, 3.0, 2.0, 0.1)
-        if st.button("Compute attainment", type="primary", key="attain"):
+            l1 = a2.number_input("Level 1 when this % of students pass", 0.0, 100.0, 50.0, 5.0)
+            l2 = a2.number_input("Level 2 when this % of students pass", 0.0, 100.0, 60.0, 5.0)
+            l3 = a2.number_input("Level 3 when this % of students pass", 0.0, 100.0, 70.0, 5.0)
+            w_int = a3.slider("Weight of internal exams", 0.0, 1.0, 0.4, 0.05)
+            w_dir = a3.slider("Weight of marks (vs. survey)", 0.0, 1.0, 0.8, 0.05)
+        if st.button("Work out attainment", type="primary", key="attain", disabled=not (marks_up and qmap_up)):
             try:
-                if use_sample and marks_up is None:
-                    marks = read_marks(SAMPLES / "CS301_marks.csv")
-                    qmap = read_question_map(SAMPLES / "CS301_question_map.csv")
-                    survey = read_survey(SAMPLES / "CS301_course_exit_survey.csv")
-                else:
-                    marks = read_marks(io.StringIO(marks_up.getvalue().decode("utf-8-sig")))
-                    qmap = read_question_map(io.StringIO(qmap_up.getvalue().decode("utf-8-sig")))
-                    survey = read_survey(io.StringIO(survey_up.getvalue().decode("utf-8-sig"))) if survey_up else None
+                marks = read_marks(io.StringIO(marks_up.getvalue().decode("utf-8-sig")))
+                qmap = read_question_map(io.StringIO(qmap_up.getvalue().decode("utf-8-sig")))
+                survey = read_survey(io.StringIO(survey_up.getvalue().decode("utf-8-sig"))) if survey_up else None
                 cfg = AttainmentConfig(threshold, (l1, l2, l3), w_int, 1 - w_int, w_dir, 1 - w_dir, target)
                 ss.attainment = compute(m, marks, qmap, cfg, survey)
-            except Exception as exc:  # noqa: BLE001 - show the reason to the user
-                st.error(f"Could not compute attainment: {exc}")
+            except Exception as exc:  # noqa: BLE001 - show the reason to the teacher
+                st.error(f"Could not work out attainment: {exc}")
         r = ss.attainment
         if r:
             k1, k2, k3 = st.columns(3)
             k1.metric("Students", r.n_students)
             k2.metric("COs at or above target", f"{sum(c.attained for c in r.cos)} / {len(r.cos)}")
-            k3.metric("Mean CO attainment", f"{sum(c.final for c in r.cos) / len(r.cos):.2f}")
-            df = pd.DataFrame([
-                {
-                    "CO": c.co,
-                    "Internal % students": c.pct_attained.get("internal"),
-                    "Internal level": c.levels.get("internal"),
-                    "External % students": c.pct_attained.get("external"),
-                    "External level": c.levels.get("external"),
-                    "Direct": c.direct,
-                    "Indirect": c.indirect,
-                    "Final": c.final,
-                    "Attained": "Yes" if c.attained else "No",
-                }
+            k3.metric("Average CO attainment", f"{sum(c.final for c in r.cos) / len(r.cos):.2f}")
+            st.dataframe(pd.DataFrame([
+                {"CO": c.co, "Internal level": c.levels.get("internal"), "University exam level": c.levels.get("external"),
+                 "Direct": c.direct, "Survey": c.indirect, "Final": c.final, "Attained": "Yes" if c.attained else "No"}
                 for c in r.cos
-            ])
-            st.dataframe(df, hide_index=True, width="stretch")
+            ]), hide_index=True, width="stretch")
             for g in r.gaps():
                 st.warning(g)
-            st.subheader("PO / PSO attainment from this course")
-            po = pd.DataFrame({"Attainment": {k: v for k, v in r.pos.items() if v is not None}})
-            st.bar_chart(po, color="#2C7FB8", horizontal=False)
-            st.caption("PO attainment = sum(mapping x CO attainment) / sum(mapping).")
+            st.subheader("PO and PSO attainment from this course")
+            st.bar_chart(pd.DataFrame({"Attainment": {k: v for k, v in r.pos.items() if v is not None}}), color="#2C7FB8")
+            st.caption("The attainment is also added to the Excel and PDF downloads.")
 
-# --------------------------------------------------------------------------- 5 compare
+# --------------------------------------------------------------------------- footer
 
-with tabs[4]:
-    m = ss.matrix
-    if not m:
-        st.info("Create the mapping first.")
-    else:
-        st.markdown("Compare with an existing faculty mapping: the matrix in the course file you loaded, or a CSV "
-                    "(columns `CO, PO1, ..., PSO1, ...`, with `-` for blanks; 3/2/1 or H/M/L).")
-        fac_up = st.file_uploader("Faculty mapping CSV", type=["csv"], key="fac")
-        sample_name = f"{m.course.code}_faculty_mapping.csv"
-        has_sample = (SAMPLES / sample_name).exists()
-        cf = ss.coursefile
-        fac = None
-        if fac_up:
-            fac = read_matrix_csv(io.StringIO(fac_up.getvalue().decode("utf-8-sig")))
-        elif cf is not None and cf.po_map:
-            fac = faculty_matrix(cf, m.scale)
-            st.caption("Using the mapping already in the course file.")
-        elif has_sample:
-            fac = read_matrix_csv(SAMPLES / sample_name)
-            st.caption(f"Using the sample faculty mapping for {m.course.code}.")
-        if fac is not None:
-            if m.scale.kind == "HL":  # show the faculty sheet on the same scale that compare() uses
-                fac = {co: {o: m.scale.collapse(v) for o, v in row.items()} for co, row in fac.items()}
-            a = compare(m, fac)
-            c = st.columns(5)
-            c[0].metric("Exact agreement", f"{a.exact:.0%}")
-            c[1].metric("Mapped vs blank", f"{a.presence:.0%}")
-            c[2].metric("Precision", f"{a.precision:.0%}", help="Of the links the tool makes, the share the faculty also made.")
-            c[3].metric("Recall", f"{a.recall:.0%}", help="Of the faculty's links, the share the tool also makes.")
-            c[4].metric("Weighted kappa", f"{a.kappa:.2f}")
-            lab = m.scale.label
-            diff = pd.DataFrame(
-                {o.id: [f"{lab(m.level(co.id, o.id))} / {lab(fac.get(co.id, {}).get(o.id, 0))}" for co in m.cos] for o in m.outcomes},
-                index=[co.id for co in m.cos],
-            )
-
-            def mark(v):
-                g, f = v.split(" / ")
-                if g == f:
-                    return ""
-                return "background-color: #F4CCCC" if "-" in (g, f) else "background-color: #FCE8B2"
-
-            st.dataframe(diff.style.map(mark), width="stretch")
-            st.caption("Each cell shows generated / faculty. Yellow: both map it at different strengths. "
-                       "Red: only one of them maps it.")
-
-# --------------------------------------------------------------------------- 6 audit
-
-with tabs[5]:
-    st.markdown(
-        "Upload one or more **course files** (.docx). The audit checks the CO-PO section the way an NBA evaluator "
-        "would: mapping rows against the COs, references to COs that do not exist, stated against detected Bloom "
-        "levels, wording, levels outside the department's scale, over-mapping, POs mapped by every CO, and the same "
-        "matrix copied into different courses."
-    )
-    files = st.file_uploader("Course files", type=["docx"], accept_multiple_files=True, key="audit_up")
-    audit_scale = st.radio("Department scale", ["HL", "123"], horizontal=True, key="audit_scale",
-                           format_func=lambda k: {"HL": "High / Low", "123": "3 / 2 / 1"}[k])
-    if files and st.button("Audit", type="primary", key="audit"):
-        parsed = []
-        for up in files:
-            with tempfile.NamedTemporaryFile(suffix=".docx", delete=False) as f:
-                f.write(up.getvalue())
-            cf = read_course_file(f.name)
-            cf.path = up.name
-            parsed.append(cf)
-        findings = audit_many(parsed, audit_scale)
-        k = st.columns(4)
-        k[0].metric("Course files", len(parsed))
-        k[1].metric("Errors", sum(f.severity == "error" for f in findings))
-        k[2].metric("Warnings", sum(f.severity == "warning" for f in findings))
-        k[3].metric("Notes", sum(f.severity == "info" for f in findings))
-        st.dataframe(pd.DataFrame([{"File": cf.path, "Course": cf.label, "COs": len(cf.cos), "Mapping rows": len(cf.po_map),
-                                    "Lab experiments": len(cf.experiments)} for cf in parsed]), hide_index=True, width="stretch")
-        order = {"error": 0, "warning": 1, "info": 2}
-        for f in sorted(findings, key=lambda f: (order[f.severity], f.course)):
-            (st.error if f.severity == "error" else st.warning if f.severity == "warning" else st.info)(
-                f"**{f.course} {f.where}**: {f.message}")
-
-# --------------------------------------------------------------------------- 7 export
-
-with tabs[6]:
-    m = ss.matrix
-    if m:
-        stem = m.course.code or "course"
-        with tempfile.TemporaryDirectory() as tmp:
-            x = write_excel(m, Path(tmp) / f"{stem}_CO_PO.xlsx", ss.issues, ss.attainment)
-            p = write_pdf(m, Path(tmp) / f"{stem}_CO_PO_report.pdf", ss.issues, ss.attainment)
-            xb, pb = x.read_bytes(), p.read_bytes()
-        c1, c2, c3 = st.columns(3)
-        c1.download_button("Excel workbook", xb, f"{stem}_CO_PO.xlsx", type="primary")
-        c2.download_button("PDF report", pb, f"{stem}_CO_PO_report.pdf")
-        c3.download_button("Mapping (JSON)", json.dumps(m.to_dict(), indent=2), f"{stem}_mapping.json")
-        st.caption("The Excel matrix keeps drop-downs, colours and live averages, so you can adjust it later.")
-    else:
-        st.info("Create the mapping first.")
-    st.subheader("Templates")
-    t1, t2, t3 = st.columns(3)
-    t1.download_button("Marks template", (SAMPLES / "CS301_marks.csv").read_bytes(), "marks_template.csv")
-    t2.download_button("Question map template", (SAMPLES / "CS301_question_map.csv").read_bytes(), "question_map_template.csv")
-    t3.download_button("Faculty mapping template", (SAMPLES / "CS301_faculty_mapping.csv").read_bytes(), "faculty_mapping_template.csv")
+st.markdown(
+    f'<div class="footer">&copy; {YEAR} {AUTHOR}, {AFFILIATION}<br>'
+    f'<a href="mailto:{EMAIL}">{EMAIL}</a> &middot; Free to use under the MIT licence</div>',
+    unsafe_allow_html=True,
+)

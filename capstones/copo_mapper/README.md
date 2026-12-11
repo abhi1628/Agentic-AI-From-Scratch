@@ -1,15 +1,25 @@
 # CO-PO Mapper
 
-An agentic assistant for outcome-based education files in Indian engineering colleges. Give it a
-syllabus; it returns Bloom-checked Course Outcomes, a CO-PO/PSO mapping matrix with a justification
-for every cell, reviewer findings, CO and PO attainment from your marks, and the Excel and PDF tables
-for the NBA Self Assessment Report.
+An agentic assistant for outcome-based education files in Indian engineering colleges. Upload a
+syllabus and it writes one Course Outcome per unit with Bloom's levels that rise through the course,
+maps the COs to POs and PSOs with a reason for every cell, builds a unit-wise lecture plan, and gives
+you the Excel and PDF tables for the NBA Self Assessment Report. Prefer your own COs? Paste them: each
+is checked for a measurable verb and mapped at once. Attainment from your marks is an optional extra.
 
 It runs **fully offline with no model** (a transparent rule engine), and gets better judgement on
 unusual COs and PSOs with a free local model (Ollama) or an API.
 
-Built around how departments actually map:
+Built around how departments actually work:
 
+- **One simple flow for teachers**: upload or paste the syllabus, read the COs (edit any of them in
+  place; the mapping updates as you type), check the lecture plan, download. No other files needed.
+- **COs written unit by unit**: Unit 1 at Understand (L2), the middle units at Apply and Analyze, the
+  last unit at Evaluate (L5) or Create (L6) for lab and project courses. The verb suits the content
+  ("Implement" for algorithms, "Solve" for mathematical units) and each CO names the unit's main
+  topics. Merge units with `1-2, 3, 4, 5` to make Units 1 and 2 a single CO.
+- **Unit-wise lecture plan**: 54 lectures by default, shared out by the hours in the syllabus (or the
+  number of topics), every topic in order, each lecture tagged with its CO and Bloom level. Change the
+  total or any unit's count; the plan goes into the Excel and PDF.
 - **High / Low mapping** by default (or NBA's 3/2/1). The engine reasons on 1 to 3, keeps 3 as High
   and 2 as Low, and drops slight links instead of writing them down.
 - **Sparse by design**: no PO is mapped by every CO, at most 4 POs and 2 PSOs per CO, and every CO
@@ -23,7 +33,11 @@ Built around how departments actually map:
 - **Reads the university's scheme-and-syllabus book** (for example RGPV's, converted to text) and
   lets you pick a course by its code.
 
-| CO-PO matrix on the High/Low scale | Audit of course files |
+| Syllabus to COs and mapping in one page | Unit-wise lecture plan |
+|---|---|
+| ![Flow](../../docs/images/copo_flow.png) | ![Lecture plan](../../docs/images/copo_lecture_plan.png) |
+
+| CO-PO matrix on the High/Low scale | Audit of course files (command line) |
 |---|---|
 | ![Mapping](../../docs/images/copo_mapping.png) | ![Audit](../../docs/images/copo_audit.png) |
 
@@ -50,10 +64,15 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-The app opens in your browser. Start from a syllabus file (PDF, DOCX, TXT or MD), a department course
-file (.docx), the university's syllabus book, or the sample course, then work through the tabs:
-Syllabus, Course Outcomes, Mapping, Attainment, Compare, Audit, Export. The sidebar sets the PO
-framework (11 or 12 POs), the scale and the sparsity limits.
+The app opens in your browser. Upload or paste a syllabus (PDF, Word or text), or press "Try an
+example". The first tab shows the units it found (correct them there if the file was read wrongly),
+the COs and the CO-PO matrix; "I will write or paste my own" switches to your own COs. The other tabs
+are Mapping details (the reason for each cell, checks, hand edits, comparison with an older mapping),
+Lecture plan, Download and the optional Attainment. "Settings" at the top sets the PO version (11 or
+12 POs), your PSOs, the High/Low or 3/2/1 scale and how selective the mapping is.
+
+Course-file audit, the university syllabus book and the other department tools stay on the command
+line below; the web app is kept to what a teacher needs for one course.
 
 Command line:
 
@@ -65,6 +84,7 @@ python -m copo map syllabus.pdf --framework nba2015                             
 python -m copo bloom "Design and develop a hash table for a spell checker"
 python -m copo explain outputs/CS301_mapping.json CO6 PO3                           # why is this cell High?
 python -m copo map syllabus.pdf --scale 123 --dense                                 # NBA 3/2/1, no thinning
+python -m copo map syllabus.pdf --lectures 45                                       # lecture plan of 45 (default 54)
 
 # department course files (.docx) and the university syllabus book
 python -m copo audit course_files/*.docx              # audit one or many files
@@ -190,7 +210,7 @@ is recorded in the cell's evidence and in the matrix notes, and `explain` shows 
 
 ### Course-file audit
 
-`python -m copo audit` (or the Audit tab) reads the CO-PO section of each course file and reports:
+`python -m copo audit` reads the CO-PO section of each course file and reports:
 
 | Check | Severity |
 |---|---|
@@ -308,6 +328,8 @@ copo/
   guidance.py     the mapping rubric and its retrieval index (RAG)
   rules.py        the explainable rule engine and Bloom caps
   agents.py       reader, CO writer, mapper and reviewer agents; the review loop
+  unitcos.py      one CO per unit (or group of units) with rising Bloom levels; checks pasted COs
+  lecture_plan.py unit-wise lecture plan (lectures per unit, topic, CO and Bloom level per lecture)
   review.py       reviewer checks and automatic fixes
   attainment.py   CO and PO attainment
   compare.py      agreement with a faculty mapping (exact, presence, precision/recall, kappa)

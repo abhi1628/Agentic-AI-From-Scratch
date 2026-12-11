@@ -18,6 +18,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from .attainment import AttainmentResult
 from .bloom import check_co
+from .lecture_plan import Lecture
 from .model import CoPoMatrix
 from .review import Issue
 
@@ -58,6 +59,7 @@ def write_excel(
     path: str | Path,
     issues: list[Issue] | None = None,
     attainment: AttainmentResult | None = None,
+    lectures: list[Lecture] | None = None,
 ) -> Path:
     wb = Workbook()
     outcomes = m.outcomes
@@ -179,6 +181,25 @@ def write_excel(
             c.alignment, c.border = WRAP, BORDER
     for col, w in zip("ABCDEF", (6, 70, 14, 12, 8, 50), strict=True):
         wc.column_dimensions[col].width = w
+
+    # ------------------------------------------------------------- lecture plan
+    if lectures:
+        wl = wb.create_sheet("Lecture Plan")
+        r = _title(wl, m, "Unit-wise Lecture Plan")
+        _header(wl, r, ["Lecture", "Unit", "Topic", "CO", "Bloom level", "Planned date", "Date conducted", "Remarks"])
+        for i, x in enumerate(lectures, r + 1):
+            for col, v in enumerate([x.number, x.unit, x.topic, x.co, x.bloom_tag, "", "", ""], 1):
+                c = wl.cell(i, col, v)
+                c.alignment, c.border = (WRAP if col == 3 else CENTER), BORDER
+        end = r + len(lectures)
+        wl.cell(end + 2, 3, f"Total lectures: {len(lectures)}").font = Font(bold=True)
+        units = sorted({x.unit for x in lectures})
+        for k, n in enumerate(units):
+            wl.cell(end + 3 + k, 3, f"Unit {n}")
+            wl.cell(end + 3 + k, 4, f'=COUNTIF(B{r + 1}:B{end},{n})').alignment = CENTER
+        for col, w in zip("ABCDEFGH", (9, 6, 60, 7, 15, 13, 14, 20), strict=True):
+            wl.column_dimensions[col].width = w
+        wl.freeze_panes = wl.cell(r + 1, 1)
 
     # ------------------------------------------------------------- outcome statements
     wp = wb.create_sheet("PO & PSO Statements")
