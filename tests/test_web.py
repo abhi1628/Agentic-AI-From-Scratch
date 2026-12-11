@@ -52,6 +52,12 @@ def test_app_single_flow():
     assert not at.exception
     assert [c.bloom_level for c in at.session_state.cos] == [2, 3, 4, 4, 5]
     assert at.session_state.matrix is not None and len(at.session_state.lectures) == 54
+    assert [o.id for o in at.session_state.matrix.outcomes][-1] == "PO11"  # no PSOs until the teacher adds them
+    at.text_area(key="psos_text").set_value("PSO1: Design and develop software systems using data structures and "
+                                            "algorithms\nPSO2 - Apply networking and security principles").run()
+    ids = [o.id for o in at.session_state.matrix.outcomes]
+    assert ids[-2:] == ["PSO1", "PSO2"] and len(ids) == 13
+    assert any(at.session_state.matrix.level(c.id, "PSO1") for c in at.session_state.cos)
     at.text_area(key="own_text").set_value("Explain linked lists and arrays with examples\nDesign a route planner using graphs").run()
     at.button(key="use_own").click().run()
     assert not at.exception

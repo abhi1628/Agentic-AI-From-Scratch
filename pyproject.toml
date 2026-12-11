@@ -1,13 +1,13 @@
 [project]
 name = "agentic-ai-from-scratch"
-version = "1.4.1"
+version = "1.5.1"
 description = "Build AI agents from first principles in plain Python, ending with an agentic CO-PO mapper for NBA accreditation."
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
 copo = ["openpyxl>=3.1", "reportlab>=4.0", "pypdf>=4.0", "python-docx>=1.1"]
-app = ["streamlit>=1.35", "pandas>=2.0"]
+app = ["streamlit>=1.51", "pandas>=2.0"]
 dev = ["pytest>=8", "ruff>=0.5"]
 
 [tool.pytest.ini_options]

@@ -219,3 +219,43 @@ def test_no_co_without_content():
     assert unit_cos(Syllabus("X", "Y", units=[Unit(1, "Unit 1", [])])) == []
     blob = parse_syllabus("Cloud computing, service models, deployment models, virtualization and hypervisors")
     assert len(blob.units) == 1 and "cloud computing" in unit_cos(blob)[0].statement.lower()
+
+
+# ----------------------------------------------------------------- photos and scanned PDFs
+
+
+def test_photo_and_scan_jobs():
+    from copo.ocr import LIBS, make_job, needs_ocr, tidy
+
+    assert needs_ocr("syllabus.JPG") and needs_ocr("scan.pdf", "") and not needs_ocr("text.pdf", "word " * 40)
+    assert not needs_ocr("syllabus.docx")
+    job = make_job([("p1.jpg", b"\xff\xd8one"), ("p2.png", b"\x89PNGtwo")])
+    assert job["kind"] == "image" and [i["mime"] for i in job["images"]] == ["image/jpeg", "image/png"]
+    assert job["id"] == make_job([("a.jpg", b"\xff\xd8one"), ("b.png", b"\x89PNGtwo")])["id"]  # same bytes, same job
+    assert make_job([("s.pdf", b"%PDF-1.4")])["kind"] == "pdf"
+    # pinned library versions that match each other (tesseract.js 7 needs tesseract.js-core 7)
+    assert "tesseract.js@7" in LIBS["tesseract"] and "tesseract.js-core@7" in LIBS["core"]
+    assert tidy("Encapsu-\nlation\n• Objects") == "Encapsulation\nObjects"
+
+
+def test_ocr_text_goes_through_the_same_reader():
+    """Typical OCR output of a photographed RGPV page: numbered units, stray spacing."""
+    from copo.ocr import tidy
+
+    ocr = ("CS305  Object Oriented Programming & Methodology\n\n"
+           "1. Introduction: Object oriented thinking, features of object oriented para-\ndigm, object model\n"
+           "2. Encapsulation and Data Abstraction- objects, classes, access modifiers\n"
+           "3. Relationships - Inheritance: types, association, aggregation\n")
+    s = parse_syllabus(tidy(ocr))
+    assert s.code == "CS305" and len(s.units) == 3 and "paradigm" in " ".join(s.units[0].topics)
+
+
+def test_pos_only_exports(tmp_path):
+    from copo.frameworks import parse_psos
+    from copo.model import Course
+
+    assert parse_psos("PSO1: Proficiency in Systems: build programs\n2) Develop software for real problems\nok") == [
+        "Proficiency in Systems: build programs", "Develop software for real problems"]
+    m, issues = map_course(Course("CS301", "Data Structures"), unit_cos(DS), psos=[])
+    assert [o.id for o in m.outcomes][-1] == "PO11"
+    assert write_excel(m, tmp_path / "x.xlsx", issues).exists() and write_pdf(m, tmp_path / "x.pdf", issues).exists()

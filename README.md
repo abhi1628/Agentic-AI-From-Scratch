@@ -28,7 +28,7 @@ account, and your files never leave your computer. On Windows you can also
 - **Free to run.** Every chapter works with local models through [Ollama](https://ollama.com).
   OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, Gemini, LM Studio, vLLM) and Anthropic work through
   the same interface.
-- **Free to test.** A scripted `MockLLM` replays model replies, so all of the 139 tests run offline in CI
+- **Free to test.** A scripted `MockLLM` replays model replies, so all of the 142 tests run offline in CI
   without an API key.
 - **Standard library only** for the core. The capstone adds `openpyxl`, `reportlab` and `streamlit`.
 - **It ends in something useful**, not a toy: the CO-PO mapper solves a problem every NBA-accredited
