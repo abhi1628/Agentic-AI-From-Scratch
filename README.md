@@ -28,7 +28,7 @@ account, and your files never leave your computer. On Windows you can also
 - **Free to run.** Every chapter works with local models through [Ollama](https://ollama.com).
   OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, Gemini, LM Studio, vLLM) and Anthropic work through
   the same interface.
-- **Free to test.** A scripted `MockLLM` replays model replies, so all of the 142 tests run offline in CI
+- **Free to test.** A scripted `MockLLM` replays model replies, so all of the 155 tests run offline in CI
   without an API key.
 - **Standard library only** for the core. The capstone adds `openpyxl`, `reportlab` and `streamlit`.
 - **It ends in something useful**, not a toy: the CO-PO mapper solves a problem every NBA-accredited
@@ -173,6 +173,10 @@ What it does:
 - **Syllabus in, course file out**: one CO per unit with Bloom levels rising through the course (or
   paste your own COs and get each verb checked), the CO-PO matrix that updates as you edit, and a
   unit-wise lecture plan (54 lectures by default, each with its CO and Bloom level).
+- **Question papers from the same syllabus**: Mid Term 1 (Units 1 and 2), Mid Term 2 / PUT (Q1a to
+  Q8b), three assignment questions per unit, and 10 MCQs with answers, every question tagged with its
+  CO and Bloom level, numerical where the topic is examined with numbers, with the Bloom's spread and
+  marks per CO. Copy-ready text, including a Google Forms layout for the MCQs.
 - **Both NBA PO frameworks**: the 11 POs of the SAR format from August 2024 (aligned with GAPC 2021,
   with knowledge-profile references) and the 12 POs of earlier SARs, plus your programme's PSOs.
 - **Bloom's taxonomy checks** on every CO: level, action verbs, and the wording problems NBA
@@ -215,6 +219,14 @@ The workflow `.github/workflows/pages.yml` builds and publishes the browser vers
 under **Build and deployment** set **Source** to **GitHub Actions**. Then open the **Actions** tab,
 click **web app**, and **Run workflow** (or push any change). After about a minute the site is live at
 `https://<your-user>.github.io/<repository>/`.
+
+**AI key for MCQs (optional).** MCQs and the "Improve the wording" button use an AI model; the rest
+works without one. Get a free key at [console.groq.com](https://console.groq.com) (API Keys > Create
+API Key). Then either open `https://<your-user>.github.io/<repository>/mask.html`, mask the key there
+and paste the masked text into `MASKED_KEY` in `capstones/copo_mapper/copo/ai_config.py`, or add it
+as a repository secret named `AI_API_KEY` (Settings > Secrets and variables > Actions), which is
+masked into the published site only. Masking keeps the key out of plain sight, but anyone who
+inspects the web app can recover it, so use a free key with no billing attached.
 
 ## Development
 

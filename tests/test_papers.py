@@ -1,0 +1,259 @@
+"""Question papers (offline writer), the masked AI key, and the AI helper against a fake service."""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+from copo import ai, papers
+from copo.keymask import mask, unmask
+from copo.syllabus import load_syllabus
+from copo.unitcos import unit_cos
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLES = ROOT / "capstones" / "copo_mapper" / "data" / "samples"
+
+
+@pytest.fixture(scope="module")
+def ds():
+    s = load_syllabus(SAMPLES / "CS301_data_structures_syllabus.txt")
+    return s, unit_cos(s)
+
+
+@pytest.fixture(scope="module")
+def se():
+    s = load_syllabus(SAMPLES / "CS402_software_engineering_syllabus.txt")
+    return s, unit_cos(s)
+
+
+def test_mid_term_1_pattern(ds):
+    s, cos = ds
+    p = papers.mid_term_1(s, cos)
+    assert [q.number for q in p.questions] == [f"Q{i}" for i in range(1, 7)]
+    assert [q.unit for q in p.questions] == [1, 1, 1, 2, 2, 2]
+    assert [q.bloom for q in p.questions] == [2, 3, 3, 2, 3, 4]
+    assert all(q.marks == 5 for q in p.questions) and p.max_marks == 20
+    assert {q.co for q in p.questions} == {"CO1", "CO2"}
+    assert len({q.topic for q in p.questions}) == 6  # no topic asked twice
+
+
+def test_mid_term_2_put_pattern(ds):
+    s, cos = ds
+    p = papers.mid_term_2(s, cos)
+    assert [q.number for q in p.questions] == [f"Q{i}{x}" for i in range(1, 9) for x in "ab"]
+    assert {q.unit for q in p.questions} == {1, 2, 3, 4, 5}
+    assert [q.unit for q in p.questions[:10]] == [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+    assert all(2 <= q.bloom <= 3 for q in p.questions[::2]) and all(3 <= q.bloom <= 5 for q in p.questions[1::2])
+    assert p.max_marks == 70 and sum(p.marks_by_co().values()) == 16 * 7
+
+
+def test_assignments_three_per_unit(ds):
+    s, cos = ds
+    p = papers.assignments(s, cos)
+    assert len(p.questions) == 15
+    assert [q.bloom for q in p.questions[-3:]] == [2, 3, 5]
+    assert [q.number for q in p.questions[:3]] == ["A1.1", "A1.2", "A1.3"]
+
+
+def test_numerical_only_where_the_topic_has_numbers(ds, se):
+    s, cos = ds
+    put = papers.mid_term_2(s, cos)
+    nums = [q for q in put.questions if q.kind == "Numerical"]
+    assert len(nums) >= 4 and all(re.search(r"\d|A-B", q.text) for q in nums)
+    assert papers.is_numerical("Hashing: hash functions, collision resolution")
+    assert papers.is_numerical("Dijkstra's shortest path")
+    assert papers.is_numerical("COCOMO model")
+    assert not papers.is_numerical("unit, integration and system testing")
+    assert not papers.is_numerical("binary trees")
+    assert "binary search tree" in papers._tree_q(__import__("random").Random(1), "binary search trees")
+    s2, cos2 = se
+    for p in papers.all_papers(s2, cos2):
+        for q in p.questions:
+            if q.kind == "Numerical":
+                assert papers.is_numerical(q.topic)
+
+
+def test_new_set_differs_and_same_seed_repeats(ds):
+    s, cos = ds
+    a, b, c = (papers.mid_term_2(s, cos, seed) for seed in (0, 0, 1))
+    assert [q.text for q in a.questions] == [q.text for q in b.questions]
+    assert [q.text for q in a.questions] != [q.text for q in c.questions]
+
+
+def test_spread_and_text(ds):
+    s, cos = ds
+    p = papers.mid_term_1(s, cos)
+    assert p.bloom_spread() == {2: 2, 3: 3, 4: 1}
+    text = papers.as_text(p, s.code)
+    assert "Q1." in text and "[CO1, BL2, 5 marks]" in text and "Bloom's spread: L2 Understand: 2" in text
+    q = papers.Question("MCQ", "MCQ1", "Which structure is LIFO?", 2, "CO2", 1, 1,
+                        options=["Queue", "Stack", "Tree", "Graph"], answer="B")
+    g = papers.google_forms_text([q])
+    assert g.splitlines()[:5] == ["MCQ1. Which structure is LIFO?", "Queue", "Stack", "Tree", "Graph"]
+    assert "Correct answer: Stack" in g
+
+
+def test_key_masking_round_trip_and_matches_the_web_page():
+    key = "gsk_TESTkey1234567890abcdefABCDEF"
+    m = mask(key)
+    assert m.startswith("copo1:") and "gsk_" not in m and unmask(m) == key
+    assert m == "copo1:1PPwqPWOtbqtstic09UyMyMpJ0hcDloqIwQ0RgcaSDsk"  # same as web/mask.html gives
+    assert unmask("plain-key") == "plain-key"
+    html = (ROOT / "web" / "mask.html").read_text()
+    from copo import keymask
+
+    assert keymask._PAD.decode() in html
+
+
+def test_build_injects_the_masked_secret(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("build_site", ROOT / "web" / "build_site.py")
+    bs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bs)
+    cfg = tmp_path / "ai_config.py"
+    cfg.write_text((ROOT / "capstones/copo_mapper/copo/ai_config.py").read_text())
+    assert not bs.inject_ai_settings(cfg, {})
+    assert bs.inject_ai_settings(cfg, {"AI_API_KEY": "gsk_secret123", "AI_MODEL": "openai/gpt-oss-20b"})
+    text = cfg.read_text()
+    assert "gsk_secret123" not in text and "MASKED_KEY = 'copo1:" in text and "openai/gpt-oss-20b" in text
+    ns: dict = {}
+    exec(text, ns)
+    assert unmask(ns["MASKED_KEY"]) == "gsk_secret123"
+    assert (ROOT / "capstones/copo_mapper/copo/ai_config.py").read_text().count('MASKED_KEY = ""') == 1
+
+
+# --------------------------------------------------------------------------- fake OpenAI-compatible service
+
+
+class _Fake(BaseHTTPRequestHandler):
+    mode = "ok"
+    seen: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        _Fake.seen.append((self.headers.get("Authorization"), body))
+        if _Fake.mode == "429":
+            self.send_response(429)
+            self.end_headers()
+            self.wfile.write(b'{"error": "rate limit"}')
+            return
+        user = body["messages"][1]["content"]
+        items = json.loads(user[user.rindex("\n[") + 1:])
+        if '"mcqs"' in user:
+            content = {"mcqs": [{"id": it["id"], "question": f"Which statement about {it['topic']} is correct?",
+                                 "options": ["A) first", "second", "third", "fourth"], "answer": "A"} for it in items]}
+            content["mcqs"][0]["options"] = ["same", "same", "x", "y"]  # a broken one is dropped
+        else:
+            content = {"questions": [{"id": it["id"], "text": ("Compute the result for the values 3, 5 and 8 on "
+                                     if it["type"] == "Numerical" else "Explain clearly with an example ")
+                                      + it["topic"] + "."} for it in items]}
+        out = json.dumps({"choices": [{"message": {"content": json.dumps(content)}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(out)
+
+
+@pytest.fixture()
+def fake_ai(monkeypatch):
+    srv = HTTPServer(("127.0.0.1", 0), _Fake)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("AI_BASE_URL", f"http://127.0.0.1:{srv.server_port}/v1")
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    _Fake.mode, _Fake.seen = "ok", []
+    yield srv
+    srv.shutdown()
+
+
+def test_ai_mcqs_and_rewording(ds, fake_ai):
+    s, cos = ds
+    cfg = ai.get_config(mask("gsk_teacher"))
+    assert cfg.source == "yours" and cfg.key == "gsk_teacher"
+    bp = papers.mcq_blueprint(s, cos)
+    assert len(bp) == 10 and {q.unit for q in bp} == {1, 2, 3, 4, 5} and all(q.bloom <= 3 for q in bp)
+    mcqs = ai.make_mcqs(cfg, s, bp)
+    assert len(mcqs) == 9 and mcqs[0].number == "MCQ1" and mcqs[0].options[0] == "first"
+    assert _Fake.seen[0][0] == "Bearer gsk_teacher"
+    shuffled = ai.shuffle_answers(mcqs, 3)
+    assert all(q.options["ABCD".index(q.answer)] == "first" for q in shuffled)
+    assert len({q.answer for q in shuffled}) > 1
+    ps, n = ai.reword(cfg, s, papers.all_papers(s, cos))
+    assert n == 6 + 16 + 15 and all(q.source == "ai" for p in ps for q in p.questions)
+    assert [q.bloom for q in ps[0].questions] == [2, 3, 3, 2, 3, 4]  # the blueprint is kept
+
+
+def test_ai_limit_gives_a_plain_message(ds, fake_ai):
+    s, cos = ds
+    _Fake.mode = "429"
+    cfg = ai.get_config("gsk_x")
+    with pytest.raises(ai.AIError, match="limit"):
+        ai.make_mcqs(cfg, s, papers.mcq_blueprint(s, cos))
+
+
+def test_no_key_means_no_ai(monkeypatch):
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    monkeypatch.setattr(ai.ai_config, "MASKED_KEY", "")
+    assert ai.get_config("") is None
+    monkeypatch.setattr(ai.ai_config, "MASKED_KEY", mask("gsk_shared"))
+    cfg = ai.get_config("")
+    assert cfg.source == "shared" and cfg.key == "gsk_shared"
+
+
+def test_exports_include_papers(ds, tmp_path):
+    from copo.export_excel import write_excel
+    from copo.export_pdf import write_pdf
+    from copo.model import Course
+    from copo.pipeline import map_course
+
+    s, cos = ds
+    m, _ = map_course(Course(s.code, s.title), cos)
+    ps = papers.all_papers(s, cos)
+    mcq = ai.mcq_paper([papers.Question("MCQ", "MCQ1", "Which structure is LIFO?", 2, "CO2", 1, 1,
+                                        options=["Queue", "Stack", "Tree", "Graph"], answer="B")])
+    x = write_excel(m, tmp_path / "a.xlsx", papers=ps + [mcq])
+    from openpyxl import load_workbook
+
+    wb = load_workbook(x)
+    assert {"Mid Term 1", "Mid Term 2 - PUT", "Assignments", "Multiple-choice questions"} <= set(wb.sheetnames)
+    ws = wb["Mid Term 2 - PUT"]
+    vals = [c.value for row in ws.iter_rows() for c in row if c.value is not None]
+    assert "Q8b" in vals and "Bloom level" in vals
+    pdf = write_pdf(m, tmp_path / "a.pdf", papers=ps + [mcq])
+    from pypdf import PdfReader
+
+    text = "".join(pg.extract_text() for pg in PdfReader(pdf).pages)
+    assert "Mid Term 1" in text and "Bloom's spread" in text and "Answer: B" in text
+
+
+def test_app_question_papers_tab(fake_ai, monkeypatch):
+    testing = pytest.importorskip("streamlit.testing.v1")
+    monkeypatch.setattr(ai.ai_config, "MASKED_KEY", "")
+    app = ROOT / "capstones" / "copo_mapper" / "app.py"
+    at = testing.AppTest.from_file(str(app), default_timeout=120).run()
+    at.button(key="example").click().run()
+    assert not at.exception
+    ps = at.session_state.papers
+    assert [p.key for p in ps] == ["mt1", "put", "asg"] and len(ps[1].questions) == 16
+    assert at.button(key="pap_mcq").disabled  # no key anywhere
+    first = ps[0].questions[0].text
+    at.button(key="pap_new").click().run()
+    assert at.session_state.pap_seed == 1 and at.session_state.papers[0].questions[0].text != first
+    at.text_input(key="own_ai_key").set_value("gsk_teacher").run()
+    at.button(key="pap_mcq").click().run()
+    assert not at.exception
+    assert len(at.session_state.mcqs) == 9, at.session_state.ai_note
+    at.button(key="pap_ai").click().run()
+    assert "reworded" in at.session_state.ai_note
+    assert all(q.source == "ai" for q in at.session_state.papers[0].questions)
+    assert any("Google Forms" in e.label for e in at.expander)
+    _Fake.mode = "429"
+    at.button(key="pap_mcq").click().run()
+    assert "limit" in at.session_state.ai_note and len(at.session_state.mcqs) == 9  # earlier MCQs kept

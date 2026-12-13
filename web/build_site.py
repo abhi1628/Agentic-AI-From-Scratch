@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import shutil
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +40,29 @@ def collect() -> dict[str, Path]:
         if p.is_file() and p.suffix in (".txt", ".csv", ".json", ".md"):
             files[f"data/samples/{p.name}"] = p
     return files
+
+
+def inject_ai_settings(config: Path, env: dict | None = None) -> bool:
+    """Put the AI key from the GitHub secret AI_API_KEY (masked) and the optional repository variables
+    AI_BASE_URL / AI_MODEL into the site's copy of ai_config.py. The repository itself is not changed."""
+    env = os.environ if env is None else env
+    text = config.read_text(encoding="utf-8")
+    changed = False
+    key = (env.get("AI_API_KEY") or "").strip()
+    if key:
+        sys.path.insert(0, str(APP))
+        from copo.keymask import mask
+
+        text = re.sub(r'^MASKED_KEY = .*$', f"MASKED_KEY = {mask(key)!r}", text, flags=re.M)
+        changed = True
+    for name in ("BASE_URL", "MODEL"):
+        value = (env.get(f"AI_{name}") or "").strip()
+        if value:
+            text = re.sub(rf'^{name} = .*$', f"{name} = {value!r}", text, flags=re.M)
+            changed = True
+    if changed:
+        config.write_text(text, encoding="utf-8")
+    return changed
 
 
 def build(out: Path, pyodide_url: str | None = None, stlite_base: str | None = None) -> Path:
@@ -66,6 +92,8 @@ def build(out: Path, pyodide_url: str | None = None, stlite_base: str | None = N
     }
     if pyodide_url:
         options["pyodideUrl"] = pyodide_url
+    inject_ai_settings(out / "files" / "copo" / "ai_config.py")
+    shutil.copy2(Path(__file__).parent / "mask.html", out / "mask.html")
     html = (Path(__file__).parent / "index.template.html").read_text(encoding="utf-8")
     html = html.replace("{{STLITE_BASE}}", base).replace("{{MOUNT_OPTIONS}}", json.dumps(options, indent=2))
     (out / "index.html").write_text(html, encoding="utf-8")

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mask an AI key - CO-PO Mapper</title>
+<style>
+  body { font-family: system-ui, sans-serif; color: #1C2430; max-width: 640px; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
+  h1 { color: #1F3A5F; font-size: 1.5rem; }
+  input, textarea { width: 100%; box-sizing: border-box; font: 1rem monospace; padding: .6rem; border: 1px solid #b8c4d3; border-radius: 6px; }
+  textarea { height: 5rem; background: #F2F5F9; }
+  button { margin: .8rem 0; padding: .55rem 1.2rem; background: #1F3A5F; color: #fff; border: 0; border-radius: 6px; font-size: 1rem; cursor: pointer; }
+  .note { background: #FFF8E6; border-left: 4px solid #E0A800; padding: .6rem .9rem; font-size: .92rem; }
+  small { color: #5b6573; }
+</style>
+</head>
+<body>
+<h1>Mask an AI key</h1>
+<p>Paste the key (for Groq it starts with <code>gsk_</code>). The masked text is made here in your browser;
+the key is not sent anywhere.</p>
+<input id="key" type="password" placeholder="Paste the key here" autocomplete="off">
+<button id="go">Make masked key</button>
+<textarea id="out" readonly placeholder="The masked key appears here"></textarea>
+<button id="copy">Copy</button>
+<p>Paste the masked text between the quotes of <code>MASKED_KEY = ""</code> in
+<code>capstones/copo_mapper/copo/ai_config.py</code>, or into <b>Settings → Your own AI key</b> in the app.</p>
+<p class="note">Masking keeps the key out of plain sight in the repository. It does not make the key secret:
+the app has to unmask it to use it, so anyone who opens the browser's developer tools can still find it.
+Use a free key with no billing attached, and replace it if it is misused.</p>
+<p><small><a href="./">Back to the CO-PO Mapper</a></small></p>
+<script>
+// Same masking as copo/keymask.py
+const PAD = new TextEncoder().encode("CO-PO Mapper: question papers for NBA. Prof. Abhishek Singh, BGIEM.");
+function mask(key) {
+  const data = new TextEncoder().encode(key.trim());
+  if (!data.length) return "";
+  const x = data.map((b, i) => b ^ PAD[i % PAD.length] ^ ((i * 7) & 0xff)).reverse();
+  let bin = ""; x.forEach(b => bin += String.fromCharCode(b));
+  return "copo1:" + btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+document.getElementById("go").onclick = () => {
+  document.getElementById("out").value = mask(document.getElementById("key").value);
+};
+document.getElementById("copy").onclick = () => {
+  const o = document.getElementById("out"); o.select(); navigator.clipboard.writeText(o.value);
+};
+</script>
+</body>
+</html>
