@@ -174,7 +174,7 @@ What it does:
   paste your own COs and get each verb checked), the CO-PO matrix that updates as you edit, and a
   unit-wise lecture plan (54 lectures by default, each with its CO and Bloom level).
 - **Question papers from the same syllabus**: Mid Term 1 (Units 1 and 2), Mid Term 2 / PUT (Q1a to
-  Q8b), three assignment questions per unit, and 10 MCQs with answers, every question tagged with its
+  Q8b), three assignment questions per unit, and 10 MCQs per unit with answers, every question tagged with its
   CO and Bloom level, numerical where the topic is examined with numbers and a coding task where it is programming, with the Bloom's spread and
   marks per CO. Copy-ready text, including a Google Forms layout for the MCQs.
 - **Both NBA PO frameworks**: the 11 POs of the SAR format from August 2024 (aligned with GAPC 2021,
