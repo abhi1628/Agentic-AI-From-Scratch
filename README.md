@@ -28,7 +28,7 @@ account, and your files never leave your computer. On Windows you can also
 - **Free to run.** Every chapter works with local models through [Ollama](https://ollama.com).
   OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, Gemini, LM Studio, vLLM) and Anthropic work through
   the same interface.
-- **Free to test.** A scripted `MockLLM` replays model replies, so all of the 155 tests run offline in CI
+- **Free to test.** A scripted `MockLLM` replays model replies, so all of the 158 tests run offline in CI
   without an API key.
 - **Standard library only** for the core. The capstone adds `openpyxl`, `reportlab` and `streamlit`.
 - **It ends in something useful**, not a toy: the CO-PO mapper solves a problem every NBA-accredited
@@ -175,7 +175,7 @@ What it does:
   unit-wise lecture plan (54 lectures by default, each with its CO and Bloom level).
 - **Question papers from the same syllabus**: Mid Term 1 (Units 1 and 2), Mid Term 2 / PUT (Q1a to
   Q8b), three assignment questions per unit, and 10 MCQs with answers, every question tagged with its
-  CO and Bloom level, numerical where the topic is examined with numbers, with the Bloom's spread and
+  CO and Bloom level, numerical where the topic is examined with numbers and a coding task where it is programming, with the Bloom's spread and
   marks per CO. Copy-ready text, including a Google Forms layout for the MCQs.
 - **Both NBA PO frameworks**: the 11 POs of the SAR format from August 2024 (aligned with GAPC 2021,
   with knowledge-profile references) and the 12 POs of earlier SARs, plus your programme's PSOs.
