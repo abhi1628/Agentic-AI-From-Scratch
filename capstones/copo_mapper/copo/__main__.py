@@ -288,7 +288,7 @@ def cmd_papers(a: argparse.Namespace) -> int:
             try:
                 ps, n = ai.reword(cfg, s, ps)
                 print(f"AI reworded {n} questions.")
-                mcqs, _failed = ai.make_mcqs_by_unit(cfg, s, papers.mcq_blueprint(s, cos, a.seed))
+                mcqs, _failed, _short = ai.make_mcqs_by_unit(cfg, s, papers.mcq_blueprint(s, cos, a.seed))
                 ps.append(ai.mcq_paper(ai.shuffle_answers(mcqs, a.seed)))
             except ai.AIError as e:
                 print(e)

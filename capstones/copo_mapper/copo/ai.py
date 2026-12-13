@@ -188,18 +188,24 @@ def _clean(s: str) -> str:
 
 
 def make_mcqs_by_unit(cfg: AIConfig, s: Syllabus, blueprint: list[Question], progress=None
-                      ) -> tuple[list[Question], list[int]]:
-    """One request per unit (keeps each inside the free tier's limits). Returns the MCQs, numbered
-    MCQ1.., and the units that failed; raises AIError only when no unit worked."""
+                      ) -> tuple[list[Question], list[int], list[tuple[int, int, int]]]:
+    """One request per unit (keeps each inside the free tier's limits), topping up any unit that comes
+    back short. Returns the MCQs, numbered MCQ1.., the units that failed, and (unit, got, wanted) for
+    units still short; raises AIError only when no unit worked."""
     units = sorted({q.unit for q in blueprint})
     out: list[Question] = []
     failed: list[int] = []
+    short: list[tuple[int, int, int]] = []
     error: AIError | None = None
     for i, u in enumerate(units):
         if progress:
             progress(i, len(units), u)
+        want = [q for q in blueprint if q.unit == u]
         try:
-            out += make_mcqs(cfg, s, [q for q in blueprint if q.unit == u])
+            got = make_mcqs(cfg, s, want)
+            out += got
+            if len(got) < len(want):
+                short.append((u, len(got), len(want)))
         except AIError as e:
             failed.append(u)
             error = error or e
@@ -212,20 +218,22 @@ def make_mcqs_by_unit(cfg: AIConfig, s: Syllabus, blueprint: list[Question], pro
         raise error or AIError("The AI reply had no usable MCQs. Please try again.")
     for n, q in enumerate(out, 1):
         q.number = f"MCQ{n}"
-    return out, failed
+    return out, failed, short
 
 
-def make_mcqs(cfg: AIConfig, s: Syllabus, blueprint: list[Question]) -> list[Question]:
-    """Fill the MCQ blueprint (unit, topic, CO, level) with questions, four options and the answer."""
+def _fill_mcqs(cfg: AIConfig, s: Syllabus, blueprint: list[Question], avoid: list[str] = ()) -> list[Question]:
+    """One request: the blueprint items that came back usable, keeping the blueprint's numbers."""
     items = [{"id": q.number, "unit": q.unit, "topic": q.topic, "bloom_level": q.bloom} for q in blueprint]
     user = (f"{_course(s)}\n\nWrite one multiple-choice question for each item below. Rules:\n"
             "- Each question tests the given topic at the given Bloom's level (1 recall, 2 understanding, "
             "3 application such as a small calculation or code output).\n"
             "- Exactly four options, one clearly correct, three plausible but wrong; no 'all of the above'.\n"
             "- Keep questions under 40 words and options under 15 words, no option letters inside options.\n"
-            "- Put the correct answer in a random position.\n"
+            "- Put the correct answer in a random position. The answer is the letter A, B, C or D.\n"
             "- Items on the same topic must ask about different facts; never repeat a question.\n"
-            'Answer as {"mcqs": [{"id": "...", "question": "...", "options": ["...", "...", "...", "..."], '
+            + ("- These questions already exist, so ask something different: " + json.dumps(list(avoid)[:40]) + "\n"
+               if avoid else "")
+            + 'Answer as {"mcqs": [{"id": "...", "question": "...", "options": ["...", "...", "...", "..."], '
             '"answer": "A|B|C|D"}]}\n\nItems:\n' + json.dumps(items))
     try:
         data = extract_json(chat(cfg, SYSTEM, user))
@@ -233,21 +241,46 @@ def make_mcqs(cfg: AIConfig, s: Syllabus, blueprint: list[Question]) -> list[Que
         raise AIError("The AI reply could not be read. Please try again.") from e
     got = {str(m.get("id")): m for m in (data.get("mcqs", []) if isinstance(data, dict) else data or [])
            if isinstance(m, dict)}
+    seen = {t.lower() for t in avoid}
     out: list[Question] = []
     for q in blueprint:
         m = got.get(q.number)
         if not m:
             continue
         opts = [re.sub(r"^\(?[A-Da-d][).:]\s+", "", _clean(o)) for o in (m.get("options") or [])]
-        ans = _clean(m.get("answer")).upper()[:1]
-        if len(opts) != 4 or len(set(o.lower() for o in opts)) != 4 or ans not in "ABCD" or not ans:
+        raw = re.sub(r"^\(?([A-Da-d])[).:]?(\s.*)?$", r"\1", _clean(m.get("answer"))).strip()
+        ans = raw.upper() if len(raw) == 1 else ""
+        if not ans:  # the answer given as the option's text
+            ans = next(("ABCD"[i] for i, o in enumerate(opts) if o.lower() == raw.lower()), "")
+        if len(opts) != 4 or len(set(o.lower() for o in opts)) != 4 or ans not in ("A", "B", "C", "D"):
             continue
         text = _clean(m.get("question"))
-        if len(text.split()) < 4:
+        if len(text.split()) < 4 or text.lower() in seen:
             continue
+        seen.add(text.lower())
         out.append(replace(q, text=text, options=opts, answer=ans, source="ai"))
+    return out
+
+
+def make_mcqs(cfg: AIConfig, s: Syllabus, blueprint: list[Question], tries: int = 3) -> list[Question]:
+    """Fill the MCQ blueprint (unit, topic, CO, level) with questions, four options and the answer.
+    Items that come back unusable are asked for again (up to ``tries`` requests in all)."""
+    done: dict[str, Question] = {}
+    error: AIError | None = None
+    for _ in range(tries):
+        missing = [q for q in blueprint if q.number not in done]
+        if not missing:
+            break
+        try:
+            for q in _fill_mcqs(cfg, s, missing, [q.text for q in done.values()]):
+                done[q.number] = q
+        except AIError as e:
+            error = e
+            if "limit" in str(e) or "refused" in str(e) or "not available" in str(e):
+                break
+    out = [done[q.number] for q in blueprint if q.number in done]
     if not out:
-        raise AIError("The AI reply had no usable MCQs. Please try again.")
+        raise error or AIError("The AI reply had no usable MCQs. Please try again.")
     for i, q in enumerate(out, 1):
         q.number = f"MCQ{i}"
     return out
