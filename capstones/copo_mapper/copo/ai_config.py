@@ -7,6 +7,6 @@ A GitHub Actions secret named AI_API_KEY, if set, takes the place of this value 
 BASE_URL and MODEL work with any OpenAI-compatible service. The defaults are Groq's.
 """
 
-MASKED_KEY = ""
+MASKED_KEY = "copo1:o0FhcjFyfQx4VBVYanIFCycceO7U0LTk7_LY1ba3mJ6Q3YyHv15Bb0tDGABZVw1wHlFQZBpIOyQ"
 BASE_URL = "https://api.groq.com/openai/v1"
 MODEL = "llama-3.3-70b-versatile"
