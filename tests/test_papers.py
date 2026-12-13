@@ -148,10 +148,16 @@ class _Fake(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'{"error": {"message": "The model does not exist", "code": "model_not_found"}}')
             return
+        if _Fake.mode == "429-once":
+            _Fake.mode = "ok"
+            self.send_response(429)
+            self.end_headers()
+            self.wfile.write(b'{"error": {"message": "Rate limit reached. Please try again in 200ms."}}')
+            return
         if _Fake.mode == "429":
             self.send_response(429)
             self.end_headers()
-            self.wfile.write(b'{"error": "rate limit"}')
+            self.wfile.write(b'{"error": {"message": "Rate limit reached. Please try again in 55s."}}')
             return
         user = body["messages"][1]["content"]
         items = json.loads(user[user.rindex("\n[") + 1:])
@@ -186,9 +192,17 @@ def test_ai_mcqs_and_rewording(ds, fake_ai):
     cfg = ai.get_config(mask("gsk_teacher"))
     assert cfg.source == "yours" and cfg.key == "gsk_teacher"
     bp = papers.mcq_blueprint(s, cos)
-    assert len(bp) == 10 and {q.unit for q in bp} == {1, 2, 3, 4, 5} and all(q.bloom <= 3 for q in bp)
+    assert len(bp) == 50 and all(sum(q.unit == u for q in bp) == 10 for u in range(1, 6))
+    assert sorted(q.bloom for q in bp if q.unit == 1) == [1, 1, 1, 2, 2, 2, 2, 3, 3, 3]
     mcqs = ai.make_mcqs(cfg, s, bp)
-    assert len(mcqs) == 9 and mcqs[0].number == "MCQ1" and mcqs[0].options[0] == "first"
+    assert len(mcqs) == 49 and mcqs[0].number == "MCQ1" and mcqs[0].options[0] == "first"
+    _Fake.seen.clear()
+    _Fake.mode = "429-once"  # waits as the service asks, then carries on
+    steps = []
+    mcqs, failed = ai.make_mcqs_by_unit(cfg, s, bp, lambda d, t, u: steps.append((d, u)))
+    assert len(_Fake.seen) == 6 and len(mcqs) == 45 and not failed  # one request per unit (+1 retry)
+    assert [q.number for q in mcqs][-1] == "MCQ45" and {q.unit for q in mcqs} == {1, 2, 3, 4, 5}
+    assert steps[0] == (0, 1) and steps[-1] == (5, None)
     assert _Fake.seen[0][0] == "Bearer gsk_teacher"
     shuffled = ai.shuffle_answers(mcqs, 3)
     assert all(q.options["ABCD".index(q.answer)] == "first" for q in shuffled)
@@ -257,14 +271,14 @@ def test_app_question_papers_tab(fake_ai, monkeypatch):
     at.text_input(key="own_ai_key").set_value("gsk_teacher").run()
     at.button(key="pap_mcq").click().run()
     assert not at.exception
-    assert len(at.session_state.mcqs) == 9, at.session_state.ai_note
+    assert len(at.session_state.mcqs) == 45, at.session_state.ai_note
     at.button(key="pap_ai").click().run()
     assert "reworded" in at.session_state.ai_note
     assert all(q.source == "ai" for q in at.session_state.papers[0].questions)
     assert any("Google Forms" in e.label for e in at.expander)
     _Fake.mode = "429"
     at.button(key="pap_mcq").click().run()
-    assert "limit" in at.session_state.ai_note and len(at.session_state.mcqs) == 9  # earlier MCQs kept
+    assert "limit" in at.session_state.ai_note and len(at.session_state.mcqs) == 45  # earlier MCQs kept
 
 
 def test_retired_and_missing_models_fall_back(ds, fake_ai, monkeypatch):
@@ -278,7 +292,7 @@ def test_retired_and_missing_models_fall_back(ds, fake_ai, monkeypatch):
         ai.make_mcqs(cfg, s, papers.mcq_blueprint(s, cos))
     monkeypatch.setattr(ai, "_post", _groq_alias(ai._post, cfg.base_url))
     cfg.base_url = "https://api.groq.com/openai/v1"
-    assert len(ai.make_mcqs(cfg, s, papers.mcq_blueprint(s, cos))) == 9 and cfg.model == "openai/gpt-oss-20b"
+    assert len(ai.make_mcqs(cfg, s, papers.mcq_blueprint(s, cos))) == 49 and cfg.model == "openai/gpt-oss-20b"
     assert [b["model"] for _, b in _Fake.seen[-2:]] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
     assert _Fake.seen[-1][1].get("reasoning_effort") == "low"
 
