@@ -115,8 +115,10 @@ def test_build_injects_the_masked_secret(tmp_path):
     spec = importlib.util.spec_from_file_location("build_site", ROOT / "web" / "build_site.py")
     bs = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bs)
-    cfg = tmp_path / "ai_config.py"
-    cfg.write_text((ROOT / "capstones/copo_mapper/copo/ai_config.py").read_text())
+    repo_cfg = ROOT / "capstones/copo_mapper/copo/ai_config.py"
+    before = repo_cfg.read_text()
+    cfg = tmp_path / "ai_config.py"  # works whether or not the repository already holds a masked key
+    cfg.write_text('MASKED_KEY = ""\nBASE_URL = "https://api.groq.com/openai/v1"\nMODEL = "llama-3.3-70b-versatile"\n')
     assert not bs.inject_ai_settings(cfg, {})
     assert bs.inject_ai_settings(cfg, {"AI_API_KEY": "gsk_secret123", "AI_MODEL": "openai/gpt-oss-20b"})
     text = cfg.read_text()
@@ -124,7 +126,7 @@ def test_build_injects_the_masked_secret(tmp_path):
     ns: dict = {}
     exec(text, ns)
     assert unmask(ns["MASKED_KEY"]) == "gsk_secret123"
-    assert (ROOT / "capstones/copo_mapper/copo/ai_config.py").read_text().count('MASKED_KEY = ""') == 1
+    assert repo_cfg.read_text() == before  # the build never writes the key into the repository
 
 
 # --------------------------------------------------------------------------- fake OpenAI-compatible service
