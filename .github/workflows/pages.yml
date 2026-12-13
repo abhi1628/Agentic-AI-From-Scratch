@@ -2,6 +2,10 @@ name: web app
 
 # Publishes the browser version of the CO-PO mapper to GitHub Pages on every push to main.
 # One-time setup: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+# Optional AI key for MCQs: either paste a masked key into capstones/copo_mapper/copo/ai_config.py, or add
+# a repository secret AI_API_KEY (Settings > Secrets and variables > Actions); the secret is masked and put
+# into the published site only, never into the repository. Optional variables AI_BASE_URL and AI_MODEL
+# switch to another OpenAI-compatible service or model.
 
 on:
   push:
@@ -29,6 +33,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: python web/build_site.py --out _site
+        env:
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_BASE_URL: ${{ vars.AI_BASE_URL }}
+          AI_MODEL: ${{ vars.AI_MODEL }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
