@@ -49,7 +49,7 @@ class Question:
     co: str
     bloom: int
     marks: int
-    kind: str = "Theory"  # Theory | Numerical
+    kind: str = "Theory"  # Theory | Numerical | Coding
     topic: str = ""
     options: list[str] = field(default_factory=list)  # MCQs only
     answer: str = ""  # MCQs only: "A".."D"
@@ -351,6 +351,132 @@ def _numerical(topic: str, level: int, rng: random.Random, t2: str) -> str:
     return text
 
 
+# --------------------------------------------------------------------------- coding questions (programming subjects)
+# (pattern on the topic, task) -- {lang} is the course's language, worded so any level can follow it.
+
+CODING_FAMILIES: list[tuple[re.Pattern, str]] = [(re.compile(p, re.I), t) for p, t in [
+    (r"\bconstructors?\b|\bdestructors?\b|construction and destruction",
+     "Write a {lang} program with a class Student that has default, parameterized and copy constructors{dtor}. Create objects in different ways and show the order in which they are built "
+     "and destroyed."),
+    (r"\boperator overloading\b",
+     "Write a {lang} program that overloads the + and == operators for a class Complex, and test them on two "
+     "complex numbers entered by the user."),
+    (r"\b(method|function) overloading\b|\boverloading\b",
+     "Write a {lang} program with a class AreaCalculator that overloads a method area() for a circle, a rectangle "
+     "and a triangle. Call each version and print the results."),
+    (r"\boverriding\b|run.?time polymorphism|dynamic (binding|dispatch)|virtual functions?",
+     "Write a {lang} program with a base class Shape and derived classes Circle and Rectangle that override "
+     "area(). Store the objects in an array of base-class references and print each area to show run-time "
+     "polymorphism."),
+    (r"\bpolymorphism\b",
+     "Write a {lang} program that shows both compile-time and run-time polymorphism using a class hierarchy of "
+     "your choice, and explain the output."),
+    (r"\bfriend (function|class)\b",
+     "Write a C++ program in which a friend function compares the private balance of two BankAccount objects "
+     "and prints the larger one."),
+    (r"\binheritance\b|\bis.a\b relationship|\bderived class",
+     "Write a {lang} program with a base class Employee and derived classes Manager and Engineer. Each class "
+     "adds its own data and a display() method; create objects of each and print their details."),
+    (r"\binterfaces?\b|\babstract class",
+     "Write a {lang} program with an abstract class (or interface) Payment with a method pay(amount), and two "
+     "classes CardPayment and UpiPayment that implement it. Process a list of payments."),
+    (r"\b(association|aggregation|composition)\b",
+     "Write a {lang} program that models a Library that has Books (aggregation) and a Member who borrows Books "
+     "(association). Show the relationships by issuing and returning a book."),
+    (r"\bstatic (members?|functions?|methods?|variables?)\b",
+     "Write a {lang} program with a class Counter that uses a static data member to count how many objects are "
+     "created, and a static method to display the count."),
+    (r"\bexception",
+     "Write a {lang} program that reads two integers and divides them, handling division by zero and invalid "
+     "input with exceptions, and define one user-defined exception for negative input."),
+    (r"multi.?thread|\bthreads?\b|concurren",
+     "Write a {lang} program that starts two threads: one prints the even numbers and the other the odd numbers "
+     "from 1 to 20, in order, using synchronization."),
+    (r"\bstrings?\b",
+     "Write a {lang} program that reads a sentence and prints the number of vowels, the number of words, the "
+     "sentence reversed, and whether it is a palindrome (ignoring spaces)."),
+    (r"\b(data )?collections?\b|\bgenerics?\b|\btemplates?\b|\bstl\b",
+     "Write a {lang} program that stores student names and marks in a list or map collection, sorts them by "
+     "marks, and prints the top three students."),
+    (r"\bfile (handling|i/?o)|\bfiles?\b|\bio processing|\bstreams?\b|input.?output",
+     "Write a {lang} program that writes five student records to a file, reads them back, and prints the "
+     "records with marks above 60."),
+    (r"\bclasses?\b.*\bobjects?\b|\bobjects?\b.*\bclasses?\b|\bencapsulation\b|access (modifiers|specifiers)|"
+     r"data abstraction|\binstances?\b|message passing",
+     "Write a {lang} program with a class BankAccount whose data members are private, with public methods to "
+     "deposit, withdraw (refusing an overdraft) and show the balance. Create two accounts and use them."),
+    (r"\bpointers?\b|dynamic memory",
+     "Write a {lang} program that allocates an array of n integers dynamically, reads the values, finds the "
+     "largest and the smallest using pointers, and frees the memory."),
+    (r"\brecursion\b|\brecursive\b",
+     "Write a recursive {lang} function to find the n-th Fibonacci number and another to compute the GCD of two "
+     "numbers. Trace the calls for n = 5."),
+    (r"\blinked lists?\b",
+     "Write a {lang} program to create a singly linked list and to insert a node at the beginning, at the end and "
+     "after a given value, delete a node, and display the list."),
+    (r"\bstacks?\b",
+     "Write a {lang} program to implement a stack using an array (or list) with push, pop and peek, handling "
+     "overflow and underflow, and use it to check whether the brackets in an expression are balanced."),
+    (r"\bqueues?\b|\bdeque\b",
+     "Write a {lang} program to implement a circular queue with enqueue, dequeue and display, handling the full "
+     "and empty cases."),
+    (r"\barrays?\b|\bmatri(x|ces)\b",
+     "Write a {lang} program that reads two 3 x 3 matrices and prints their sum, product and transpose."),
+    (r"\b(control (statements|structures)|loops?|conditional statements|decision making)\b",
+     "Write a {lang} program that prints all prime numbers between two numbers entered by the user, and their "
+     "count."),
+    (r"\bfunctions?\b|\blambda\b",
+     "Write a {lang} program with a function that takes a list of numbers and returns the mean, the largest and "
+     "the second largest value. Call it with data read from the user."),
+    (r"\b(lists?|tuples?|dictionar(y|ies)|sets?)\b.*\b(python)?",
+     "Write a {lang} program that counts how often each word appears in a paragraph using a dictionary, and "
+     "prints the five most frequent words."),
+    (r"\b(structures?|unions?)\b",
+     "Write a {lang} program that uses a structure to store the name, roll number and marks of five students, "
+     "and prints the student with the highest marks."),
+]]
+
+_LANGS = [(r"\bc\+\+|\bcpp\b", "C++"), (r"\bjava\b(?!script)", "Java"), (r"\bpython\b", "Python"),
+          (r"\bjavascript\b", "JavaScript"), (r"\bc#", "C#"), (r"\bc (programming|language)\b|\bprogramming in c\b", "C")]
+_OOP = re.compile(r"object.oriented|\boop|\bclass(es)?\b|inheritance|polymorphism", re.I)
+_DIAGRAM = re.compile(r"diagram|\buml\b|modell?ing", re.I)
+
+
+def coding_family(topic: str) -> str | None:
+    if _DIAGRAM.search(topic):
+        return None
+    for pat, task in CODING_FAMILIES:
+        if pat.search(topic):
+            return task
+    return None
+
+
+def is_coding(topic: str) -> bool:
+    return coding_family(topic) is not None
+
+
+def is_practical(topic: str) -> bool:
+    return is_numerical(topic) or is_coding(topic)
+
+
+def course_language(s: Syllabus) -> str:
+    text = " ".join([s.title, *(u.title + " " + " ".join(u.topics) for u in s.units)])
+    for pat, name in _LANGS:
+        if re.search(pat, text, re.I):
+            return name
+    return "C++ or Java" if _OOP.search(text) else "a programming language of your choice"
+
+
+def _coding(topic: str, level: int, lang: str) -> str:
+    task = coding_family(topic) or "Write a {lang} program to demonstrate " + topic + "."
+    text = task.format(lang=lang, dtor=" and a destructor" if "C++" in lang else "")
+    if level == 4:
+        text += " Explain how the output shows the concept."
+    elif level >= 5:
+        text += " Justify your design choices."
+    return text
+
+
 def _cap(s: str) -> str:
     return s[:1].upper() + s[1:]
 
@@ -358,11 +484,14 @@ def _cap(s: str) -> str:
 # --------------------------------------------------------------------------- picking topics
 
 
+_QUOTES = re.compile(r"(?<![A-Za-z])['\u2018\u2019\u201c\u201d\"`]|['\u2018\u2019\u201c\u201d\"`](?![A-Za-z])")
+
+
 def unit_topics(u: Unit) -> list[str]:
     """Clean, examinable topics of a unit (falls back to its title)."""
     out = []
     for t in merge_fragments(u.topics):
-        c = _clean_topic(t)
+        c = _clean_topic(re.sub(r"\b(is|has) a\b(?= relationship)", r"\1-a", _QUOTES.sub("", t)))
         if c and len(c.split()) == 1 and (c.lower().endswith("ly") or len(c) < 4):
             continue  # "singly" (from "singly, doubly and circular lists"), "IO"
         if c and not _GENERIC_TOPIC.match(c) and not _JUNK.search(c) and 1 <= len(c.split()) <= 9:
@@ -387,6 +516,8 @@ class _Picker:
 
     def __init__(self, s: Syllabus, rng: random.Random):
         self.rng = rng
+        self.lang = course_language(s)
+        self.used_tasks: set[str] = set()
         self.left = {}
         for u in s.units:
             ts = unit_topics(u)
@@ -401,12 +532,12 @@ class _Picker:
             self.rng.shuffle(pool)
         if numerical is not None:
             for i, t in enumerate(pool):
-                if is_numerical(t) == numerical:
+                if is_practical(t) == numerical:
                     return pool.pop(i)
         return pool.pop(0)
 
     def has_numerical(self, unit: int) -> bool:
-        return any(is_numerical(t) for t in self.all.get(unit, []))
+        return any(is_practical(t) for t in self.all.get(unit, []))
 
     def other(self, unit: int, not_this: str) -> str:
         cands = [t for t in self.all.get(unit, []) if t != not_this]
@@ -416,15 +547,24 @@ class _Picker:
 def _question(paper: str, number: str, unit: Unit, level: int, marks: int, pick: _Picker, cos, subj: str,
               want_numerical: bool | None) -> Question:
     topic = pick.take(unit.number, want_numerical)
-    numerical = is_numerical(topic) and level >= 3
     t2 = pick.other(unit.number, topic)
-    if numerical:
+    kind = "Theory"
+    if level >= 3:  # a numerical with data first, then a program, then a numerical the teacher fills in
+        if numerical_family(topic):
+            kind = "Numerical"
+        elif is_coding(topic) and want_numerical and coding_family(topic) not in pick.used_tasks:
+            kind = "Coding"  # programs only where the paper asks for a practical question, each task once
+            pick.used_tasks.add(coding_family(topic))
+        elif is_numerical(topic):
+            kind = "Numerical"
+    if kind == "Numerical":
         text = _numerical(topic, level, pick.rng, t2)
+    elif kind == "Coding":
+        text = _coding(topic, level, pick.lang)
     else:
         text = pick.rng.choice(THEORY[min(max(level, 1), 6)]).format(t=topic, t2=t2, s=subj)
     co = co_for(unit.number, topic, cos)
-    return Question(paper, number, _cap(text), unit.number, co.id if co else "", level, marks,
-                    "Numerical" if numerical else "Theory", topic)
+    return Question(paper, number, _cap(text), unit.number, co.id if co else "", level, marks, kind, topic)
 
 
 def _subject(s: Syllabus) -> str:
@@ -485,8 +625,9 @@ def assignments(s: Syllabus, cos: list[CourseOutcome], seed: int = 0, marks: int
     qs: list[Question] = []
     for idx, u in enumerate(units):
         top = 5 if idx == len(units) - 1 else 4
+        practical = pick.has_numerical(u.number)
         for i, level in enumerate((2, 3, top), 1):
-            numerical = True if (level == 3 and pick.has_numerical(u.number)) else None
+            numerical = True if (level == 3 and practical) else (False if (level == 2 and practical) else None)
             qs.append(_question(f"Assignment {u.number}", f"A{u.number}.{i}", u, level, marks, pick, cos, _subject(s),
                                 numerical))
     return Paper("asg", "Assignments", f"Three questions from each unit. Each question carries {marks} marks.", qs,
@@ -525,7 +666,7 @@ def as_text(p: Paper, course: str = "") -> str:
             lines += [f"   ({'ABCD'[i]}) {o}" for i, o in enumerate(q.options)]
             lines.append(f"   Answer: {q.answer}")
         else:
-            lines.append(f"{q.number}. {q.text}  {q.tag}{'  (Numerical)' if q.kind == 'Numerical' else ''}")
+            lines.append(f"{q.number}. {q.text}  {q.tag}{f'  ({q.kind})' if q.kind != 'Theory' else ''}")
     lines += ["", "Bloom's spread: " + ", ".join(f"L{k} {LEVEL_NAMES.get(k, '')}: {v}" for k, v in p.bloom_spread().items()),
               "Marks per CO: " + ", ".join(f"{k}: {v}" for k, v in p.marks_by_co().items())]
     return "\n".join(lines)

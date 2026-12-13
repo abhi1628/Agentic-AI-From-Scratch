@@ -25,6 +25,13 @@ from .papers import Paper, Question, mcq_blueprint
 from .syllabus import Syllabus
 
 IN_BROWSER = sys.platform == "emscripten"
+GROQ_URL = "https://api.groq.com/openai/v1"
+# Groq retires models from time to time (llama-3.3-70b-versatile and llama-3.1-8b-instant were shut down
+# on 16 August 2026). A retired name is swapped for its replacement, and if the service still says the
+# model does not exist, the next model in FALLBACK_MODELS is tried.
+RETIRED = {"llama-3.3-70b-versatile": "openai/gpt-oss-120b", "llama-3.1-8b-instant": "openai/gpt-oss-20b",
+           "qwen/qwen3-32b": "openai/gpt-oss-120b", "qwen/qwen3.6-27b": "openai/gpt-oss-120b"}
+FALLBACK_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
 
 
 class AIError(RuntimeError):
@@ -39,16 +46,24 @@ class AIConfig:
     source: str  # "yours" | "environment" | "shared"
 
 
+def _config(key: str, source: str) -> AIConfig:
+    base = (os.environ.get("AI_BASE_URL") or ai_config.BASE_URL or GROQ_URL).strip().rstrip("/")
+    model = (os.environ.get("AI_MODEL") or ai_config.MODEL or FALLBACK_MODELS[0]).strip()
+    if key.startswith("gsk_") and "groq.com" not in base and not os.environ.get("AI_BASE_URL"):
+        # a Groq key goes to Groq, whatever base URL was left in ai_config.py
+        base, model = GROQ_URL, FALLBACK_MODELS[0]
+    base = re.sub(r"/chat/completions$", "", base)
+    return AIConfig(key, base, RETIRED.get(model, model), source)
+
+
 def get_config(own_key: str = "") -> AIConfig | None:
-    base = (os.environ.get("AI_BASE_URL") or ai_config.BASE_URL).rstrip("/")
-    model = os.environ.get("AI_MODEL") or ai_config.MODEL
     if own_key.strip():
-        return AIConfig(unmask(own_key), base, model, "yours")
+        return _config(unmask(own_key).strip(), "yours")
     if os.environ.get("AI_API_KEY"):
-        return AIConfig(os.environ["AI_API_KEY"].strip(), base, model, "environment")
+        return _config(os.environ["AI_API_KEY"].strip(), "environment")
     if ai_config.MASKED_KEY.strip():
         try:
-            return AIConfig(unmask(ai_config.MASKED_KEY), base, model, "shared")
+            return _config(unmask(ai_config.MASKED_KEY).strip(), "shared")
         except Exception:  # noqa: BLE001 - a damaged masked key behaves like no key
             return None
     return None
@@ -85,14 +100,38 @@ def _post(url: str, payload: dict, key: str, timeout: int = 60) -> tuple[int, st
         raise AIError("The AI service could not be reached. Check the internet connection.") from e
 
 
-def chat(cfg: AIConfig, system: str, user: str, max_tokens: int = 3000, temperature: float = 0.4) -> str:
+def _model_missing(status: int, text: str) -> bool:
+    return status == 404 or (status == 400 and bool(re.search(r"model.{0,40}(not exist|not found|decommission|"
+                                                              r"not supported|retired)", text, re.I)))
+
+
+def chat(cfg: AIConfig, system: str, user: str, max_tokens: int = 4000, temperature: float = 0.4) -> str:
     payload = {"model": cfg.model, "temperature": temperature, "max_tokens": max_tokens,
                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                "response_format": {"type": "json_object"}}
-    status, text = _post(f"{cfg.base_url}/chat/completions", payload, cfg.key)
-    if status == 400 and "response_format" in text:  # a service without JSON mode
-        payload.pop("response_format")
-        status, text = _post(f"{cfg.base_url}/chat/completions", payload, cfg.key)
+    if "gpt-oss" in cfg.model:
+        payload["reasoning_effort"] = "low"  # leaves the token budget for the answer
+    url = f"{cfg.base_url}/chat/completions"
+    status, text = _post(url, payload, cfg.key)
+    tried = [cfg.model]
+    while _model_missing(status, text):
+        nxt = next((m for m in FALLBACK_MODELS if m not in tried), None) if "groq.com" in cfg.base_url else None
+        if nxt is None:
+            raise AIError(f"The AI model \"{cfg.model}\" is not available any more. Set another model in "
+                          "copo/ai_config.py (MODEL) or the AI_MODEL repository variable.")
+        tried.append(nxt)
+        payload["model"] = nxt
+        if "gpt-oss" not in nxt:
+            payload.pop("reasoning_effort", None)
+        status, text = _post(url, payload, cfg.key)
+        if status < 400:
+            cfg.model = nxt  # remember the one that works for the next call
+    if status == 400 and ("response_format" in text or "reasoning_effort" in text):  # a service without them
+        payload.pop("response_format", None)
+        payload.pop("reasoning_effort", None)
+        status, text = _post(url, payload, cfg.key)
+    if status == 413:
+        raise AIError("The request was too large for the AI service's free limit. Try again in a minute.")
     if status == 429:
         raise AIError("The shared AI key has reached its limit for now. Try again in a few minutes, or add your "
                       "own free key in Settings." if cfg.source == "shared" else
@@ -103,7 +142,13 @@ def chat(cfg: AIConfig, system: str, user: str, max_tokens: int = 3000, temperat
     if status == 0:
         raise AIError("The AI service could not be reached from the browser. Offline questions are shown.")
     if status >= 400:
-        raise AIError(f"The AI service answered with an error ({status}). Offline questions are shown.")
+        detail = ""
+        try:
+            detail = str(json.loads(text).get("error", {}).get("message", ""))[:160]
+        except (ValueError, AttributeError):
+            pass
+        raise AIError(f"The AI service answered with an error ({status}){': ' + detail if detail else ''}. "
+                      "Offline questions are shown.")
     try:
         return json.loads(text)["choices"][0]["message"]["content"] or ""
     except (ValueError, KeyError, IndexError, TypeError) as e:
@@ -143,7 +188,10 @@ def make_mcqs(cfg: AIConfig, s: Syllabus, blueprint: list[Question]) -> list[Que
             "- Put the correct answer in a random position.\n"
             'Answer as {"mcqs": [{"id": "...", "question": "...", "options": ["...", "...", "...", "..."], '
             '"answer": "A|B|C|D"}]}\n\nItems:\n' + json.dumps(items))
-    data = extract_json(chat(cfg, SYSTEM, user))
+    try:
+        data = extract_json(chat(cfg, SYSTEM, user))
+    except ValueError as e:
+        raise AIError("The AI reply could not be read. Please try again.") from e
     got = {str(m.get("id")): m for m in (data.get("mcqs", []) if isinstance(data, dict) else data or [])
            if isinstance(m, dict)}
     out: list[Question] = []
@@ -171,22 +219,16 @@ def reword(cfg: AIConfig, s: Syllabus, papers: list[Paper]) -> tuple[list[Paper]
 
     Returns the papers (each question replaced only when the model's version looks right) and how many
     questions were reworded."""
-    items = []
-    for p in papers:
-        for q in p.questions:
-            items.append({"id": f"{p.key}:{q.number}", "unit": q.unit, "topic": q.topic, "bloom_level": q.bloom,
-                          "verbs": _VERB_HINT.get(q.bloom, ""), "marks": q.marks, "type": q.kind,
-                          "draft": q.text})
-    user = (f"{_course(s)}\n\nRewrite each draft question below as a good university exam question. Rules:\n"
-            "- Keep the same topic, unit and Bloom's level; start with a verb from the given verbs.\n"
-            "- Fit the marks (a 5-7 mark question needs a few minutes of writing).\n"
-            "- type Numerical: give a complete numerical problem with concrete values (keep the draft's data "
-            "if it has any). type Theory: no numerical values.\n"
-            "- One or two sentences, under 60 words. No marks or labels in the text.\n"
-            'Answer as {"questions": [{"id": "...", "text": "..."}]}\n\nDrafts:\n' + json.dumps(items))
-    data = extract_json(chat(cfg, SYSTEM, user, max_tokens=6000))
-    got = {str(m.get("id")): _clean(m.get("text")) for m in
-           (data.get("questions", []) if isinstance(data, dict) else data or []) if isinstance(m, dict)}
+    got: dict[str, str] = {}
+    errors = []
+    for p in papers:  # one request per paper keeps each one inside the free tier's per-minute limit
+        items = [{"id": f"{p.key}:{q.number}", "unit": q.unit, "topic": q.topic, "bloom_level": q.bloom,
+                  "verbs": _VERB_HINT.get(q.bloom, ""), "marks": q.marks, "type": q.kind, "draft": q.text}
+                 for q in p.questions]
+        try:
+            got.update(_reword_items(cfg, s, items))
+        except AIError as e:
+            errors.append(e)
     n = 0
     out = []
     for p in papers:
@@ -203,8 +245,25 @@ def reword(cfg: AIConfig, s: Syllabus, papers: list[Paper]) -> tuple[list[Paper]
                 qs.append(q)
         out.append(replace(p, questions=qs))
     if n == 0:
-        raise AIError("The AI reply could not be used. The offline questions are kept.")
+        raise errors[0] if errors else AIError("The AI reply could not be used. The offline questions are kept.")
     return out, n
+
+
+def _reword_items(cfg: AIConfig, s: Syllabus, items: list[dict]) -> dict[str, str]:
+    user = (f"{_course(s)}\n\nRewrite each draft question below as a good university exam question. Rules:\n"
+            "- Keep the same topic, unit and Bloom's level; start with a verb from the given verbs.\n"
+            "- Fit the marks (a 5-7 mark question needs a few minutes of writing).\n"
+            "- type Numerical: give a complete numerical problem with concrete values (keep the draft's data "
+            "if it has any). type Coding: ask for a program, name the language, and say what it must do "
+            "(input and output). type Theory: no numerical values and no program.\n"
+            "- One or two sentences, under 60 words. No marks or labels in the text.\n"
+            'Answer as {"questions": [{"id": "...", "text": "..."}]}\n\nDrafts:\n' + json.dumps(items))
+    try:
+        data = extract_json(chat(cfg, SYSTEM, user, max_tokens=6000))
+    except ValueError as e:
+        raise AIError("The AI reply could not be read. The offline questions are kept.") from e
+    return {str(m.get("id")): _clean(m.get("text")) for m in
+            (data.get("questions", []) if isinstance(data, dict) else data or []) if isinstance(m, dict)}
 
 
 def mcq_paper(mcqs: list[Question]) -> Paper:
