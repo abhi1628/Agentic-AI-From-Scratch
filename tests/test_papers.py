@@ -135,6 +135,7 @@ def test_build_injects_the_masked_secret(tmp_path):
 class _Fake(BaseHTTPRequestHandler):
     mode = "ok"
     seen: list = []
+    missing: set = set()
 
     def log_message(self, *a):
         pass
@@ -142,6 +143,11 @@ class _Fake(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         _Fake.seen.append((self.headers.get("Authorization"), body))
+        if body["model"] in _Fake.missing:
+            self.send_response(404)
+            self.end_headers()
+            self.wfile.write(b'{"error": {"message": "The model does not exist", "code": "model_not_found"}}')
+            return
         if _Fake.mode == "429":
             self.send_response(429)
             self.end_headers()
@@ -170,7 +176,7 @@ def fake_ai(monkeypatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setenv("AI_BASE_URL", f"http://127.0.0.1:{srv.server_port}/v1")
     monkeypatch.delenv("AI_API_KEY", raising=False)
-    _Fake.mode, _Fake.seen = "ok", []
+    _Fake.mode, _Fake.seen, _Fake.missing = "ok", [], set()
     yield srv
     srv.shutdown()
 
@@ -259,3 +265,57 @@ def test_app_question_papers_tab(fake_ai, monkeypatch):
     _Fake.mode = "429"
     at.button(key="pap_mcq").click().run()
     assert "limit" in at.session_state.ai_note and len(at.session_state.mcqs) == 9  # earlier MCQs kept
+
+
+def test_retired_and_missing_models_fall_back(ds, fake_ai, monkeypatch):
+    s, cos = ds
+    monkeypatch.setenv("AI_MODEL", "llama-3.3-70b-versatile")  # shut down by Groq in August 2026
+    cfg = ai.get_config("gsk_x")
+    assert cfg.model == "openai/gpt-oss-120b"
+    monkeypatch.setattr(ai, "FALLBACK_MODELS", ["openai/gpt-oss-120b", "openai/gpt-oss-20b"])
+    _Fake.missing = {"openai/gpt-oss-120b"}
+    with pytest.raises(ai.AIError, match="not available"):  # a non-Groq service: no fallback list
+        ai.make_mcqs(cfg, s, papers.mcq_blueprint(s, cos))
+    monkeypatch.setattr(ai, "_post", _groq_alias(ai._post, cfg.base_url))
+    cfg.base_url = "https://api.groq.com/openai/v1"
+    assert len(ai.make_mcqs(cfg, s, papers.mcq_blueprint(s, cos))) == 9 and cfg.model == "openai/gpt-oss-20b"
+    assert [b["model"] for _, b in _Fake.seen[-2:]] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    assert _Fake.seen[-1][1].get("reasoning_effort") == "low"
+
+
+def _groq_alias(post, local):
+    return lambda url, payload, key, timeout=60: post(url.replace("https://api.groq.com/openai/v1", local),
+                                                      payload, key, timeout)
+
+
+def test_groq_key_goes_to_groq(monkeypatch):
+    monkeypatch.delenv("AI_BASE_URL", raising=False)
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    monkeypatch.setattr(ai.ai_config, "BASE_URL", "https://api.openai.com/v1")
+    cfg = ai.get_config("gsk_abc")
+    assert cfg.base_url == ai.GROQ_URL and cfg.model == "openai/gpt-oss-120b"
+
+
+def test_coding_questions_for_programming_subjects():
+    from copo.syllabus import parse_syllabus
+
+    s = parse_syllabus("CS305 Object Oriented Programming & Methodology\n"
+                       "1. Introduction: Object oriented thinking, features of object oriented paradigm, object model, "
+                       "IO processing\n"
+                       "2. Encapsulation - Classes and objects, access modifiers, static members of a class, constructors\n"
+                       "3. Relationships - Inheritance: purpose and its types, \u2018is a\u2019 relationship, association, "
+                       "aggregation, interfaces and abstract classes\n"
+                       "4. Polymorphism: method overriding and overloading, virtual function, friend function\n"
+                       "5. Strings, Exceptional handling, Multi-threading and Data collections.\n")
+    cos = unit_cos(s)
+    assert papers.course_language(s) == "C++ or Java"
+    ps = papers.all_papers(s, cos)
+    for p in ps:
+        coding = [q for q in p.questions if q.kind == "Coding"]
+        assert coding and all(q.text.startswith("Write a C++ or Java program") and q.bloom >= 3 for q in coding)
+        tasks = [papers.coding_family(q.topic) for q in coding]
+        assert len(tasks) == len(set(tasks))  # one task once per paper
+    topics = [t for u in s.units for t in papers.unit_topics(u)]
+    assert "is-a relationship" in topics and not any("\u2018" in t or "'" in t for t in topics)
+    assert not papers.is_coding("sequence, activity and class diagrams")
+    assert papers.course_language(__import__("copo.syllabus").syllabus.Syllabus(title="Programming in Python")) == "Python"
