@@ -10,6 +10,7 @@ download Excel and PDF. Works fully offline with the rule engine; a model is opt
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import sys
@@ -67,6 +68,12 @@ st.markdown(
       .block-container {padding-top: 1.4rem; max-width: 1400px;}
       h1 {color: #1F3A5F; margin-bottom: 0;}
       .subtitle {color: #555; margin-top: 0; margin-bottom: 0.8rem;}
+      table.paper {width: 100%; border-collapse: collapse; font-size: 0.93rem; margin-bottom: 0.8rem;}
+      table.paper th {background: #F2F5F9; color: #1F3A5F; text-align: left; padding: 6px 8px;
+                      border-bottom: 2px solid #c9d3df;}
+      table.paper td {padding: 6px 8px; border-bottom: 1px solid #e3e8ef; vertical-align: top;
+                      white-space: normal; word-break: break-word;}
+      table.paper td.q {width: 70%;}
       .caution {background: #F2F5F9; border-left: 4px solid #1F3A5F; padding: 0.55rem 0.9rem; color: #33404F;
                 font-size: 0.93rem; border-radius: 4px; margin-bottom: 0.8rem;}
       .footer {text-align: center; color: #6B7480; font-size: 0.85rem; margin-top: 2.5rem; padding-top: 0.8rem;
@@ -96,7 +103,7 @@ def step(text: str) -> None:
 
 st.title("CO-PO Mapper")
 st.markdown(
-    '<p class="subtitle">Upload your syllabus. Course Outcomes with Bloom\'s levels, the CO-PO mapping and a '
+    '<p class="subtitle">Upload your syllabus. Course Outcomes with Bloom\'s levels, the CO-PO mapping, a '
     "lecture plan and question papers (Mid Term 1, Mid Term 2 / PUT, assignments, MCQs) are ready in seconds, "
     "and you can change anything.</p>",
     unsafe_allow_html=True,
@@ -563,14 +570,15 @@ def paper_editor(p: qp.Paper, key: str) -> qp.Paper:
     rows = [{"Q.No.": q.number, "Question": q.text, "Unit": q.unit, "CO": q.co, "Bloom level": q.bloom,
              "Marks": q.marks, "Type": q.kind} for q in p.questions]
     df = st.data_editor(
-        pd.DataFrame(rows), hide_index=True, width="stretch", key=key,
+        pd.DataFrame(rows), hide_index=True, width="stretch", key=key, row_height=70,
         column_config={"Q.No.": st.column_config.TextColumn(disabled=True, width=60),
                        "Question": st.column_config.TextColumn(width=640),
                        "Unit": st.column_config.NumberColumn(disabled=True, width=50),
                        "CO": st.column_config.SelectboxColumn(options=[c.id for c in ss.cos], width=70),
                        "Bloom level": st.column_config.NumberColumn(min_value=1, max_value=6, step=1, width=90),
                        "Marks": st.column_config.NumberColumn(min_value=1, max_value=20, step=1, width=65),
-                       "Type": st.column_config.SelectboxColumn(options=["Theory", "Numerical"], width=100)},
+                       "Type": st.column_config.SelectboxColumn(options=["Theory", "Numerical", "Coding"],
+                                                                width=100)},
     )
     qs = []
     for q, (_, r) in zip(p.questions, df.iterrows(), strict=False):
@@ -578,6 +586,21 @@ def paper_editor(p: qp.Paper, key: str) -> qp.Paper:
                               int(r["Bloom level"] or q.bloom), int(r["Marks"] or q.marks), str(r["Type"] or q.kind),
                               q.topic, source=q.source))
     return qp.Paper(p.key, p.title, p.instructions, qs, p.max_marks)
+
+
+def paper_table(p: qp.Paper) -> None:
+    """The paper as a readable table: long questions wrap onto several lines."""
+    head = "".join(f"<th>{h}</th>" for h in ("Q.No.", "Question", "CO", "BL", "Marks", "Type"))
+    body = []
+    for q in p.questions:
+        text = html.escape(q.text)
+        if q.options:
+            text += "<br>" + "<br>".join(f"({'ABCD'[i]}) {html.escape(o)}" for i, o in enumerate(q.options))
+            text += f"<br><b>Answer: {q.answer}</b>"
+        body.append(f"<tr><td>{q.number}</td><td class='q'>{text}</td><td>{q.co}</td><td>{q.bloom}</td>"
+                    f"<td>{q.marks}</td><td>{'MCQ' if q.options else q.kind}</td></tr>")
+    st.markdown(f'<table class="paper"><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table>',
+                unsafe_allow_html=True)
 
 
 def paper_summary(p: qp.Paper) -> None:
@@ -609,8 +632,9 @@ with tabs[3]:
             ss.pap_v += 1
         cfg = ai.get_config(ss.get("own_ai_key", ""))
         st.caption("Each question shows its CO and Bloom's level. A topic usually examined with numbers gets a "
-                   "numerical question with data to work on; the rest get theory questions. Edit any cell before "
-                   "you copy or download; double-click a cell to read a long question in full.")
+                   "numerical question with data to work on, and programming topics get a coding question; the "
+                   "rest get theory questions. Change anything under \"Edit the questions\" before you copy or "
+                   "download.")
         c1, c2, c3 = st.columns(3)
         if c1.button("New set of questions", key="pap_new", help="Picks other topics and other data."):
             ss.pap_seed += 1
@@ -647,7 +671,12 @@ with tabs[3]:
         for p, t in zip(ss.papers, sub, strict=False):
             with t:
                 st.markdown(f"**{p.instructions}**" + (f" Maximum marks: {p.max_marks}." if p.max_marks else ""))
-                e = paper_editor(p, f"pap_{p.key}_{ss.pap_v}")
+                box = st.container()
+                with st.expander("Edit the questions, COs, levels or marks"):
+                    st.caption("Double-click a cell to change it. The table above and the downloads follow your edits.")
+                    e = paper_editor(p, f"pap_{p.key}_{ss.pap_v}")
+                with box:
+                    paper_table(e)
                 edited.append(e)
                 paper_summary(e)
                 with st.expander("Copy as text (Word, Google Docs, WhatsApp)"):
@@ -659,7 +688,7 @@ with tabs[3]:
                         "options, the correct answer, its CO and Bloom's level.")
             else:
                 mp = ai.mcq_paper(ss.mcqs)
-                st.dataframe(pd.DataFrame(qp.as_rows(mp)).drop(columns=["Type"]), hide_index=True, width="stretch")
+                paper_table(mp)
                 paper_summary(mp)
                 with st.expander("Copy for Google Forms", expanded=True):
                     st.caption("In Google Forms, turn on Settings > Make this a quiz. Add a Multiple choice question, "
