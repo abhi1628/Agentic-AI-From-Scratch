@@ -657,9 +657,13 @@ with tabs[3]:
                                                         "done)..." if unit else "MCQs ready")
 
                     bp = qp.mcq_blueprint(ss.syllabus, ss.cos, ss.pap_seed)
-                    mcqs, failed = ai.make_mcqs_by_unit(cfg, ss.syllabus, bp, show)
+                    mcqs, failed, short = ai.make_mcqs_by_unit(cfg, ss.syllabus, bp, show)
                     ss.mcqs = ai.shuffle_answers(mcqs, ss.pap_seed)
                     ss.ai_note = f"{len(ss.mcqs)} MCQs written. Check each answer before use."
+                    if short and not failed:
+                        ss.ai_note = (f"warn:{len(ss.mcqs)} MCQs written. " + "; ".join(
+                            f"Unit {u} has {g} of {w}" for u, g, w in short) + " (the AI's other answers were "
+                            "not usable). Press the button again for a full set, or add the rest by hand.")
                     if failed:
                         ss.ai_note = (f"warn:{len(ss.mcqs)} MCQs written. Units {', '.join(map(str, failed))} could "
                                       "not be done this time (the free AI limit may be busy); press the button again "
