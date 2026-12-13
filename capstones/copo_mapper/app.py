@@ -22,6 +22,8 @@ import streamlit as st
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1])]
 
+from copo import ai  # noqa: E402
+from copo import papers as qp  # noqa: E402
 from copo.agents import MapperAgent, ReaderAgent, ReviewerAgent, explain_cell, review_loop  # noqa: E402
 from copo.attainment import AttainmentConfig, compute, read_marks, read_question_map, read_survey  # noqa: E402
 from copo.compare import compare, read_matrix_csv  # noqa: E402
@@ -79,7 +81,8 @@ st.markdown(
 
 ss = st.session_state
 for key, value in {"syllabus": None, "cos": [], "matrix": None, "matrix_sig": None, "issues": [], "attainment": None,
-                   "log": [], "editor_v": 0, "upload_id": None, "lectures": [], "lec_sig": None}.items():
+                   "log": [], "editor_v": 0, "upload_id": None, "lectures": [], "lec_sig": None,
+                   "papers": [], "pap_sig": None, "pap_seed": 0, "pap_v": 0, "mcqs": [], "ai_note": ""}.items():
     ss.setdefault(key, value)
 
 
@@ -94,7 +97,8 @@ def step(text: str) -> None:
 st.title("CO-PO Mapper")
 st.markdown(
     '<p class="subtitle">Upload your syllabus. Course Outcomes with Bloom\'s levels, the CO-PO mapping and a '
-    "lecture plan are ready in seconds, and you can change anything.</p>",
+    "lecture plan and question papers (Mid Term 1, Mid Term 2 / PUT, assignments, MCQs) are ready in seconds, "
+    "and you can change anything.</p>",
     unsafe_allow_html=True,
 )
 st.markdown(f'<div class="caution">{CAUTION}</div>', unsafe_allow_html=True)
@@ -139,7 +143,11 @@ with st.expander("Settings: PO version and mapping scale (the defaults suit most
             elif provider.startswith("Anthropic"):
                 model, key = st.text_input("Model name", "claude-haiku-5-5"), st.text_input("API key", type="password")
                 llm = AnthropicLLM(model, api_key=key) if key else None
-    st.caption("Everything runs in your browser: your files never leave this computer." if IN_BROWSER
+        st.text_input("Your own AI key for MCQs (optional)", type="password", key="own_ai_key",
+                      help="Only needed if the shared key is busy or missing. A free Groq key works "
+                           "(console.groq.com > API Keys). It stays in this browser tab.")
+    st.caption("Everything runs in your browser: your files never leave this computer. Only the AI buttons on the "
+               "Question papers tab send the syllabus topics to the AI service." if IN_BROWSER
                else "In Rules only or Ollama mode nothing leaves this computer.")
 
 psos = parse_psos(ss.get("psos_text", ""))  # the box is drawn just above the mapping
@@ -201,7 +209,8 @@ def read_upload_text(up) -> str:
 
 # --------------------------------------------------------------------------- tabs
 
-tabs = st.tabs(["1. Syllabus and COs", "2. Mapping details", "3. Lecture plan", "4. Download", "5. Attainment (optional)"])
+tabs = st.tabs(["1. Syllabus and COs", "2. Mapping details", "3. Lecture plan", "4. Question papers", "5. Download",
+               "6. Attainment (optional)"])
 
 with tabs[0]:
     step("Step 1. Your syllabus")
@@ -546,32 +555,153 @@ with tabs[2]:
         with st.expander("Summary by unit"):
             st.dataframe(pd.DataFrame(unit_summary(ss.lectures, units)), hide_index=True, width="stretch")
 
-# --------------------------------------------------------------------------- download
+# --------------------------------------------------------------------------- question papers
+
+
+def paper_editor(p: qp.Paper, key: str) -> qp.Paper:
+    """Editable table of one paper; returns the paper as edited (the stored paper is left as it was)."""
+    rows = [{"Q.No.": q.number, "Question": q.text, "Unit": q.unit, "CO": q.co, "Bloom level": q.bloom,
+             "Marks": q.marks, "Type": q.kind} for q in p.questions]
+    df = st.data_editor(
+        pd.DataFrame(rows), hide_index=True, width="stretch", key=key,
+        column_config={"Q.No.": st.column_config.TextColumn(disabled=True, width=60),
+                       "Question": st.column_config.TextColumn(width=640),
+                       "Unit": st.column_config.NumberColumn(disabled=True, width=50),
+                       "CO": st.column_config.SelectboxColumn(options=[c.id for c in ss.cos], width=70),
+                       "Bloom level": st.column_config.NumberColumn(min_value=1, max_value=6, step=1, width=90),
+                       "Marks": st.column_config.NumberColumn(min_value=1, max_value=20, step=1, width=65),
+                       "Type": st.column_config.SelectboxColumn(options=["Theory", "Numerical"], width=100)},
+    )
+    qs = []
+    for q, (_, r) in zip(p.questions, df.iterrows(), strict=False):
+        qs.append(qp.Question(q.paper, q.number, str(r["Question"] or ""), q.unit, str(r["CO"] or ""),
+                              int(r["Bloom level"] or q.bloom), int(r["Marks"] or q.marks), str(r["Type"] or q.kind),
+                              q.topic, source=q.source))
+    return qp.Paper(p.key, p.title, p.instructions, qs, p.max_marks)
+
+
+def paper_summary(p: qp.Paper) -> None:
+    total = len(p.questions) or 1
+    a, b = st.columns(2)
+    a.dataframe(pd.DataFrame([{"Bloom level": f"L{k} {qp.LEVEL_NAMES.get(k, '')}", "Questions": v,
+                               "Share": f"{round(100 * v / total)}%"} for k, v in p.bloom_spread().items()]),
+                hide_index=True, width="stretch")
+    b.dataframe(pd.DataFrame([{"CO": k, "Marks": v} for k, v in p.marks_by_co().items()]), hide_index=True,
+                width="stretch")
+
+
+def current_papers() -> list[qp.Paper]:
+    out = list(ss.get("papers_edited") or ss.papers)
+    if ss.mcqs:
+        out.append(ai.mcq_paper(ss.mcqs))
+    return out
+
 
 with tabs[3]:
+    if not (ss.syllabus and ss.cos):
+        st.info("Question papers appear here once the syllabus and COs are ready.")
+    else:
+        sig = repr(([(u.number, u.topics) for u in ss.syllabus.units],
+                    [(c.id, tuple(c.units), c.statement) for c in ss.cos], ss.pap_seed))
+        if ss.pap_sig != sig:
+            ss.papers, ss.pap_sig, ss.mcqs, ss.ai_note = qp.all_papers(ss.syllabus, ss.cos, ss.pap_seed), sig, [], ""
+            ss.papers_edited = None
+            ss.pap_v += 1
+        cfg = ai.get_config(ss.get("own_ai_key", ""))
+        st.caption("Each question shows its CO and Bloom's level. A topic usually examined with numbers gets a "
+                   "numerical question with data to work on; the rest get theory questions. Edit any cell before "
+                   "you copy or download; double-click a cell to read a long question in full.")
+        c1, c2, c3 = st.columns(3)
+        if c1.button("New set of questions", key="pap_new", help="Picks other topics and other data."):
+            ss.pap_seed += 1
+            st.rerun()
+        ask_mcq = c2.button("Write 10 MCQs with AI", key="pap_mcq", type="primary", disabled=cfg is None)
+        ask_word = c3.button("Improve the wording with AI", key="pap_ai", disabled=cfg is None,
+                             help="Rewrites every question in exam style; numericals keep their data.")
+        if cfg is None:
+            st.info("MCQs are written by an AI model, and no AI key is set up yet. Everything else on this tab "
+                    "works without one. To add a key, open Settings at the top.")
+        if ask_mcq or ask_word:
+            try:
+                with st.spinner("Asking the AI model (about 10-30 seconds)..."):
+                    if ask_mcq:
+                        bp = qp.mcq_blueprint(ss.syllabus, ss.cos, ss.pap_seed)
+                        ss.mcqs = ai.shuffle_answers(ai.make_mcqs(cfg, ss.syllabus, bp), ss.pap_seed)
+                        ss.ai_note = f"{len(ss.mcqs)} MCQs written. Check each answer before use."
+                    else:
+                        ss.papers, n = ai.reword(cfg, ss.syllabus, ss.papers)
+                        ss.papers_edited = None
+                        ss.ai_note = f"{n} questions reworded. Read them before use."
+                ss.pap_v += 1
+            except ai.AIError as e:
+                ss.ai_note = f"warn:{e}"
+            except Exception as e:  # noqa: BLE001 - any other failure keeps the offline questions
+                ss.ai_note = f"warn:The AI step did not work ({type(e).__name__}). The offline questions are kept."
+            st.rerun()
+        if ss.ai_note:
+            (st.warning if ss.ai_note.startswith("warn:") else st.success)(ss.ai_note.removeprefix("warn:"))
+
+        course = f"{ss.syllabus.code} {ss.syllabus.title}".strip()
+        sub = st.tabs([p.title for p in ss.papers] + ["MCQs"])
+        edited = []
+        for p, t in zip(ss.papers, sub, strict=False):
+            with t:
+                st.markdown(f"**{p.instructions}**" + (f" Maximum marks: {p.max_marks}." if p.max_marks else ""))
+                e = paper_editor(p, f"pap_{p.key}_{ss.pap_v}")
+                edited.append(e)
+                paper_summary(e)
+                with st.expander("Copy as text (Word, Google Docs, WhatsApp)"):
+                    st.code(qp.as_text(e, course), language=None, wrap_lines=True)
+        ss.papers_edited = edited
+        with sub[-1]:
+            if not ss.mcqs:
+                st.info('Press "Write 10 MCQs with AI" above: two questions from each unit, each with four '
+                        "options, the correct answer, its CO and Bloom's level.")
+            else:
+                mp = ai.mcq_paper(ss.mcqs)
+                st.dataframe(pd.DataFrame(qp.as_rows(mp)).drop(columns=["Type"]), hide_index=True, width="stretch")
+                paper_summary(mp)
+                with st.expander("Copy for Google Forms", expanded=True):
+                    st.caption("In Google Forms, turn on Settings > Make this a quiz. Add a Multiple choice question, "
+                               "paste the question, then paste the four options (several lines pasted into an "
+                               "option fill several options), and mark the correct one under Answer key.")
+                    st.code(qp.google_forms_text(ss.mcqs), language=None, wrap_lines=True)
+                with st.expander("Copy as text"):
+                    st.code(qp.as_text(mp, course), language=None, wrap_lines=True)
+        st.markdown(f'<div class="caution">{CAUTION}</div>', unsafe_allow_html=True)
+
+
+# --------------------------------------------------------------------------- download
+
+with tabs[4]:
     if not m:
         st.info("Downloads appear here once the mapping is ready.")
     else:
         stem = (m.course.code or "course").replace(" ", "_")
         lectures = ss.lectures or (make_plan(ss.syllabus.units, ss.cos) if ss.syllabus else [])
         with tempfile.TemporaryDirectory() as tmp:
-            x = write_excel(m, Path(tmp) / f"{stem}_CO_PO.xlsx", ss.issues, ss.attainment, lectures=lectures)
-            p = write_pdf(m, Path(tmp) / f"{stem}_CO_PO_report.pdf", ss.issues, ss.attainment, lectures=lectures)
+            papers = current_papers() if ss.papers else qp.all_papers(ss.syllabus, ss.cos) if ss.syllabus else []
+            x = write_excel(m, Path(tmp) / f"{stem}_CO_PO.xlsx", ss.issues, ss.attainment, lectures=lectures,
+                            papers=papers)
+            p = write_pdf(m, Path(tmp) / f"{stem}_CO_PO_report.pdf", ss.issues, ss.attainment, lectures=lectures,
+                          papers=papers)
             xb, pb = x.read_bytes(), p.read_bytes()
         c1, c2, c3 = st.columns(3)
         c1.download_button("Excel workbook", xb, f"{stem}_CO_PO.xlsx", type="primary")
         c2.download_button("PDF report", pb, f"{stem}_CO_PO_report.pdf", type="primary")
         c3.download_button("Lecture plan (CSV)", to_csv(lectures), f"{stem}_lecture_plan.csv")
+        st.download_button("Question papers (text)", "\n\n\n".join(qp.as_text(q, m.course.code) for q in papers),
+                           f"{stem}_question_papers.txt")
         st.markdown(f'<div class="caution">{CAUTION}</div>', unsafe_allow_html=True)
         st.markdown("The **Excel workbook** has the CO-PO matrix (with drop-downs and averages that update if you change "
                     "a cell), the COs with Bloom's levels, the units each CO covers, the lecture plan, the reasons for "
-                    "each mapping and the PO statements. The **PDF** is a ready-to-print report of the same.")
+                    "each mapping, the question papers with Bloom's spread and marks per CO, and the PO statements. The **PDF** is a ready-to-print report of the same.")
         with st.expander("For developers"):
             st.download_button("Mapping as JSON", json.dumps(m.to_dict(), indent=2), f"{stem}_mapping.json")
 
 # --------------------------------------------------------------------------- attainment (optional)
 
-with tabs[4]:
+with tabs[5]:
     if not m:
         st.info("Make the mapping first.")
     else:

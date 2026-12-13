@@ -54,12 +54,47 @@ def _title(ws, m: CoPoMatrix, title: str) -> int:
     return 5
 
 
+def _paper_sheet(wb, m: CoPoMatrix, p) -> None:
+    from .bloom import LEVEL_NAMES
+
+    ws = wb.create_sheet(p.title.replace("/", "-")[:31])
+    r = _title(ws, m, p.title)
+    ws.cell(r - 1, 1, f"{p.instructions}" + (f"  Maximum marks: {p.max_marks}" if p.max_marks else ""))
+    mcq = any(q.options for q in p.questions)
+    head = ["Q.No.", "Question", "Unit", "CO", "Bloom level", "Marks", "Type"]
+    if mcq:
+        head = ["Q.No.", "Question", "Option A", "Option B", "Option C", "Option D", "Answer", "Unit", "CO",
+                "Bloom level", "Marks"]
+    _header(ws, r, head)
+    for i, q in enumerate(p.questions, r + 1):
+        vals = ([q.number, q.text, *q.options, q.answer, q.unit, q.co, q.bloom, q.marks] if mcq else
+                [q.number, q.text, q.unit, q.co, q.bloom, q.marks, q.kind])
+        for col, v in enumerate(vals, 1):
+            c = ws.cell(i, col, v)
+            c.alignment, c.border = (WRAP if col == 2 or (mcq and 3 <= col <= 6) else CENTER), BORDER
+    r = r + len(p.questions) + 2
+    _header(ws, r, ["Bloom level", "Level name", "Questions", "% of questions"])
+    total = len(p.questions) or 1
+    for k, (lv, n) in enumerate(p.bloom_spread().items(), r + 1):
+        for col, v in enumerate([f"L{lv}", LEVEL_NAMES.get(lv, ""), n, round(100 * n / total)], 1):
+            ws.cell(k, col, v).border = BORDER
+    r = r + len(p.bloom_spread()) + 2
+    _header(ws, r, ["CO", "Marks (all questions)"])
+    for k, (co, mk) in enumerate(p.marks_by_co().items(), r + 1):
+        ws.cell(k, 1, co).border = BORDER
+        ws.cell(k, 2, mk).border = BORDER
+    widths = (8, 70, 22, 22, 22, 22, 8, 6, 7, 11, 7) if mcq else (8, 80, 6, 7, 11, 7, 11)
+    for col, w in enumerate(widths, 1):
+        ws.column_dimensions[ws.cell(1, col).column_letter].width = w
+
+
 def write_excel(
     m: CoPoMatrix,
     path: str | Path,
     issues: list[Issue] | None = None,
     attainment: AttainmentResult | None = None,
     lectures: list[Lecture] | None = None,
+    papers: list | None = None,
 ) -> Path:
     wb = Workbook()
     outcomes = m.outcomes
@@ -200,6 +235,10 @@ def write_excel(
         for col, w in zip("ABCDEFGH", (9, 6, 60, 7, 15, 13, 14, 20), strict=True):
             wl.column_dimensions[col].width = w
         wl.freeze_panes = wl.cell(r + 1, 1)
+
+    # ------------------------------------------------------------- question papers
+    for p in papers or []:
+        _paper_sheet(wb, m, p)
 
     # ------------------------------------------------------------- outcome statements
     wp = wb.create_sheet("PO & PSO Statements")

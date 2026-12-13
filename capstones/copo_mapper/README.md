@@ -2,7 +2,7 @@
 
 An agentic assistant for outcome-based education files in Indian engineering colleges. Upload a
 syllabus and it writes one Course Outcome per unit with Bloom's levels that rise through the course,
-maps the COs to POs and PSOs with a reason for every cell, builds a unit-wise lecture plan, and gives
+maps the COs to POs and PSOs with a reason for every cell, builds a unit-wise lecture plan, writes question papers, and gives
 you the Excel and PDF tables for the NBA Self Assessment Report. Prefer your own COs? Paste them: each
 is checked for a measurable verb and mapped at once. Attainment from your marks is an optional extra.
 
@@ -23,6 +23,18 @@ Built around how departments actually work:
 - **Unit-wise lecture plan**: 54 lectures by default, shared out by the hours in the syllabus (or the
   number of topics), every topic in order, each lecture tagged with its CO and Bloom level. Change the
   total or any unit's count; the plan goes into the Excel and PDF.
+- **Question papers**: Mid Term 1 (Q1-Q3 from Unit 1 at L2, L3, L3; Q4-Q6 from Unit 2 at L2, L3, L4;
+  5 marks each, attempt any four), Mid Term 2 / PUT in the RGPV pattern (Q1a to Q8b, 7 marks each,
+  Q1-Q5 one unit each, Q6-Q8 mixed, attempt any five), three assignment questions per unit (L2, L3,
+  L4; L5 in the last unit), and 10 MCQs with answers (two per unit). Each question carries its CO and
+  Bloom level. Topics usually examined with numbers (sorting, hashing, trees, shortest paths,
+  scheduling, page replacement, K-maps, normalization, subnetting, CRC, COCOMO, regression...) get a
+  numerical question with data; other topics get theory questions. "New set of questions" picks other
+  topics and data. Every paper shows its Bloom's spread and marks per CO, copies as plain text, and
+  goes into the Excel and PDF; the MCQs also copy in a Google Forms layout.
+- **AI help (optional)**: MCQs and "Improve the wording" use any OpenAI-compatible model (Groq by
+  default) through a shared key kept masked in `copo/ai_config.py` or a GitHub secret, or a teacher's
+  own key in Settings. If the key is missing, busy or refused, the offline questions stay.
 - **High / Low mapping** by default (or NBA's 3/2/1). The engine reasons on 1 to 3, keeps 3 as High
   and 2 as Low, and drops slight links instead of writing them down.
 - **Sparse by design**: no PO is mapped by every CO, at most 4 POs and 2 PSOs per CO, and every CO
@@ -91,6 +103,9 @@ python -m copo bloom "Design and develop a hash table for a spell checker"
 python -m copo explain outputs/CS301_mapping.json CO6 PO3                           # why is this cell High?
 python -m copo map syllabus.pdf --scale 123 --dense                                 # NBA 3/2/1, no thinning
 python -m copo map syllabus.pdf --lectures 45                                       # lecture plan of 45 (default 54)
+python -m copo papers syllabus.pdf                                                  # question papers as text
+python -m copo papers syllabus.pdf --ai --seed 2                                    # AI wording + 10 MCQs
+python -m copo mask-key                                                             # mask an AI key for ai_config.py
 
 # department course files (.docx) and the university syllabus book
 python -m copo audit course_files/*.docx              # audit one or many files
@@ -319,6 +334,9 @@ Every CO maps to at least one PO, with 2.4 POs per CO on average.
 The web version runs entirely in the browser tab: the page and Python are downloaded from GitHub
 Pages and a public CDN, and your files are read locally and never sent anywhere.
 
+The two AI buttons on the Question papers tab are the exception: they send the course title, unit
+topics and draft questions (never marks or names) to the AI service.
+
 In Rules only and Ollama modes nothing leaves your computer. With an API provider, the COs and
 syllabus are sent to that provider; marks are never sent to any model, because attainment is
 computed in plain Python.
@@ -337,6 +355,10 @@ copo/
   unitcos.py      one CO per unit (or group of units) with rising Bloom levels; checks pasted COs
   ocr.py          reads photos and scanned PDFs in the browser (Tesseract.js, pdf.js)
   lecture_plan.py unit-wise lecture plan (lectures per unit, topic, CO and Bloom level per lecture)
+  papers.py       Mid Term 1, Mid Term 2 / PUT, assignments and MCQ blueprint; Bloom spread, text
+  ai.py           OpenAI-compatible client for MCQs and question wording, with offline fallback
+  ai_config.py    the shared AI key (masked), base URL and model
+  keymask.py      masking for the shared key (same as web/mask.html)
   review.py       reviewer checks and automatic fixes
   attainment.py   CO and PO attainment
   compare.py      agreement with a faculty mapping (exact, presence, precision/recall, kappa)

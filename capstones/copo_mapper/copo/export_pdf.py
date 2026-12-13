@@ -89,6 +89,29 @@ def _po_chart(result: AttainmentResult, target: float, width: float) -> Drawing:
     return d
 
 
+def _paper_story(p, width) -> list:
+    from .bloom import LEVEL_NAMES
+
+    out = [PageBreak(), Paragraph(escape(p.title), H2),
+           _p(escape(p.instructions) + (f" Maximum marks: {p.max_marks}." if p.max_marks else ""), SMALL), Spacer(1, 4)]
+    rows = [["Q.No.", "Question", "Unit", "CO", "BL", "Marks", "Type"]]
+    for q in p.questions:
+        text = escape(q.text)
+        if q.options:
+            text += "<br/>" + "<br/>".join(f"({'ABCD'[i]}) {escape(o)}" for i, o in enumerate(q.options))
+            text += f"<br/><b>Answer: {q.answer}</b>"
+        rows.append([q.number, _p(text, SMALL), str(q.unit), q.co, str(q.bloom), str(q.marks),
+                     "MCQ" if q.options else q.kind])
+    rest = width - (16 + 12 + 14 + 12 + 14 + 22) * mm
+    out.append(_table(rows, [16 * mm, rest, 12 * mm, 14 * mm, 12 * mm, 14 * mm, 22 * mm],
+                      extra=[("ALIGN", (2, 0), (-1, -1), "CENTER")]))
+    total = len(p.questions) or 1
+    spread = "; ".join(f"L{k} {LEVEL_NAMES.get(k, '')}: {v} ({round(100 * v / total)}%)" for k, v in p.bloom_spread().items())
+    cos = "; ".join(f"{k}: {v}" for k, v in p.marks_by_co().items())
+    out += [Spacer(1, 4), _p(f"<b>Bloom's spread:</b> {spread}", SMALL), _p(f"<b>Marks per CO:</b> {cos}", SMALL)]
+    return out
+
+
 def write_pdf(
     m: CoPoMatrix,
     path: str | Path,
@@ -96,6 +119,7 @@ def write_pdf(
     attainment: AttainmentResult | None = None,
     include_justifications: bool = True,
     lectures: list[Lecture] | None = None,
+    papers: list | None = None,
 ) -> Path:
     out = Path(path)
     title = f"CO-PO Mapping Report - {m.course.code} {m.course.title}".strip()
@@ -247,6 +271,9 @@ def write_pdf(
         rest = width - (16 + 12 + 14 + 28 + 26 + 28) * mm
         story.append(_table(rows, [16 * mm, 12 * mm, rest, 14 * mm, 28 * mm, 26 * mm, 28 * mm],
                             extra=[("ALIGN", (0, 0), (1, -1), "CENTER"), ("ALIGN", (3, 0), (-1, -1), "CENTER")]))
+
+    for p in papers or []:
+        story += _paper_story(p, width)
 
     doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
     return out

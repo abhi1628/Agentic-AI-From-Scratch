@@ -91,13 +91,18 @@ def add_mapping_options(p: argparse.ArgumentParser, framework: str = "nba2024") 
     p.add_argument("--out-dir", default="outputs")
 
 
-def export_all(m: CoPoMatrix, issues, out_dir: str, stem: str, attainment=None, lectures=None) -> None:
+def export_all(m: CoPoMatrix, issues, out_dir: str, stem: str, attainment=None, lectures=None, papers=None) -> None:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stem = stem.replace("/", "_").replace(" ", "")
     m.save(out / f"{stem}_mapping.json")
-    write_excel(m, out / f"{stem}_CO_PO.xlsx", issues, attainment, lectures=lectures)
-    write_pdf(m, out / f"{stem}_CO_PO_report.pdf", issues, attainment, lectures=lectures)
+    write_excel(m, out / f"{stem}_CO_PO.xlsx", issues, attainment, lectures=lectures, papers=papers)
+    write_pdf(m, out / f"{stem}_CO_PO_report.pdf", issues, attainment, lectures=lectures, papers=papers)
+    if papers:
+        from .papers import as_text
+
+        (out / f"{stem}_question_papers.txt").write_text(
+            "\n\n\n".join(as_text(p, m.course.code) for p in papers), encoding="utf-8")
     if lectures:
         from .lecture_plan import to_csv
 
@@ -141,7 +146,13 @@ def cmd_map(a: argparse.Namespace) -> int:
         lectures = make_plan(result.syllabus.units, m.cos, a.lectures)
         print(f"\nLecture plan ({len(lectures)} lectures): "
               + ", ".join(f"Unit {r['Unit']}: {r['Lectures']}" for r in unit_summary(lectures, result.syllabus.units)))
-    export_all(m, result.issues, a.out_dir, m.course.code or Path(a.syllabus).stem, result.attainment, lectures)
+    papers = None
+    if not getattr(a, "no_papers", False) and result.syllabus.units:
+        from .papers import all_papers
+
+        papers = all_papers(result.syllabus, m.cos)
+    export_all(m, result.issues, a.out_dir, m.course.code or Path(a.syllabus).stem, result.attainment, lectures,
+               papers)
     if result.attainment:
         print("\nCO attainment: " + ", ".join(f"{c.co}={c.final:.2f}{'' if c.attained else ' (below target)'}" for c in result.attainment.cos))
     if llm is not None:
@@ -261,6 +272,42 @@ def cmd_frameworks(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_papers(a: argparse.Namespace) -> int:
+    from . import ai, papers
+    from .syllabus import load_syllabus
+    from .unitcos import unit_cos
+
+    s = load_syllabus(a.syllabus)
+    cos = unit_cos(s)
+    ps = papers.all_papers(s, cos, a.seed)
+    if a.ai:
+        cfg = ai.get_config(a.key or "")
+        if cfg is None:
+            print("No AI key: set AI_API_KEY, pass --key, or fill MASKED_KEY in copo/ai_config.py. Offline questions only.")
+        else:
+            try:
+                ps, n = ai.reword(cfg, s, ps)
+                print(f"AI reworded {n} questions.")
+                ps.append(ai.mcq_paper(ai.shuffle_answers(ai.make_mcqs(cfg, s, papers.mcq_blueprint(s, cos, a.seed)), a.seed)))
+            except ai.AIError as e:
+                print(e)
+    for p in ps:
+        print(papers.as_text(p, s.code), end="\n\n\n")
+    return 0
+
+
+def cmd_mask_key(a: argparse.Namespace) -> int:
+    import getpass
+
+    from .keymask import mask
+
+    key = a.key or getpass.getpass("Paste the AI key (it is not shown): ")
+    print("\nMasked key (paste it between the quotes of MASKED_KEY in copo/ai_config.py):\n")
+    print(mask(key))
+    print("\nMasking only keeps the key out of plain sight; the app can be inspected to recover it.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m copo", description="Agentic CO-PO mapper for NBA files")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -276,6 +323,7 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--threshold", type=float, default=60.0, help="%% marks to attain a CO (default 60)")
     m.add_argument("--target", type=float, default=2.0, help="target attainment level (default 2)")
     m.add_argument("--compare", help="faculty mapping CSV to measure agreement against")
+    m.add_argument("--no-papers", action="store_true", help="leave out the question papers")
     m.set_defaults(func=cmd_map)
 
     au = sub.add_parser("audit", help="audit the CO-PO section of course files (.docx), one or many")
@@ -300,6 +348,17 @@ def main(argv: list[str] | None = None) -> int:
     rg.add_argument("--psos", help="PSO file: JSON list or one PSO per line")
     rg.add_argument("--course-type", choices=["theory", "lab", "project", "theory+lab"])
     rg.set_defaults(func=cmd_rgpv)
+
+    q = sub.add_parser("papers", help="Mid Term 1, Mid Term 2 / PUT and assignment questions from a syllabus")
+    q.add_argument("syllabus")
+    q.add_argument("--seed", type=int, default=0, help="another number gives another set of questions")
+    q.add_argument("--ai", action="store_true", help="reword the questions and add 10 MCQs with an AI key")
+    q.add_argument("--key", help="AI key (default: AI_API_KEY or the masked key in copo/ai_config.py)")
+    q.set_defaults(func=cmd_papers)
+
+    mk = sub.add_parser("mask-key", help="mask an AI key for copo/ai_config.py")
+    mk.add_argument("key", nargs="?", help="the key (asked for when left out)")
+    mk.set_defaults(func=cmd_mask_key)
 
     b = sub.add_parser("bloom", help="classify one CO by Bloom's level and check its wording")
     b.add_argument("text")
