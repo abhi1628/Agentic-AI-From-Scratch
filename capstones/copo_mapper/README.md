@@ -26,7 +26,7 @@ Built around how departments actually work:
 - **Question papers**: Mid Term 1 (Q1-Q3 from Unit 1 at L2, L3, L3; Q4-Q6 from Unit 2 at L2, L3, L4;
   5 marks each, attempt any four), Mid Term 2 / PUT in the RGPV pattern (Q1a to Q8b, 7 marks each,
   Q1-Q5 one unit each, Q6-Q8 mixed, attempt any five), three assignment questions per unit (L2, L3,
-  L4; L5 in the last unit), and 10 MCQs with answers (two per unit). Each question carries its CO and
+  L4; L5 in the last unit), and 10 MCQs with answers per unit (50 for five units). Each question carries its CO and
   Bloom level. Topics usually examined with numbers (sorting, hashing, trees, shortest paths,
   scheduling, page replacement, K-maps, normalization, subnetting, CRC, COCOMO, regression...) get a
   numerical question with data; programming topics (classes, inheritance, exceptions, threads, linked
@@ -105,7 +105,7 @@ python -m copo explain outputs/CS301_mapping.json CO6 PO3                       
 python -m copo map syllabus.pdf --scale 123 --dense                                 # NBA 3/2/1, no thinning
 python -m copo map syllabus.pdf --lectures 45                                       # lecture plan of 45 (default 54)
 python -m copo papers syllabus.pdf                                                  # question papers as text
-python -m copo papers syllabus.pdf --ai --seed 2                                    # AI wording + 10 MCQs
+python -m copo papers syllabus.pdf --ai --seed 2                                    # AI wording + 10 MCQs per unit
 python -m copo mask-key                                                             # mask an AI key for ai_config.py
 
 # department course files (.docx) and the university syllabus book

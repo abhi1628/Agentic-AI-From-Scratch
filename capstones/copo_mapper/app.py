@@ -639,7 +639,9 @@ with tabs[3]:
         if c1.button("New set of questions", key="pap_new", help="Picks other topics and other data."):
             ss.pap_seed += 1
             st.rerun()
-        ask_mcq = c2.button("Write 10 MCQs with AI", key="pap_mcq", type="primary", disabled=cfg is None)
+        n_units = len(qp._units(ss.syllabus))
+        ask_mcq = c2.button(f"Write {qp.MCQ_PER_UNIT * n_units} MCQs with AI", key="pap_mcq", type="primary",
+                            disabled=cfg is None, help=f"{qp.MCQ_PER_UNIT} from each unit, one unit at a time.")
         ask_word = c3.button("Improve the wording with AI", key="pap_ai", disabled=cfg is None,
                              help="Rewrites every question in exam style; numericals keep their data.")
         if cfg is None:
@@ -647,12 +649,23 @@ with tabs[3]:
                     "works without one. To add a key, open Settings at the top.")
         if ask_mcq or ask_word:
             try:
+                if ask_mcq:
+                    bar = st.progress(0.0, text="Writing MCQs...")
+
+                    def show(done, total, unit):
+                        bar.progress(done / total, text=f"Writing MCQs for Unit {unit} ({done} of {total} units "
+                                                        "done)..." if unit else "MCQs ready")
+
+                    bp = qp.mcq_blueprint(ss.syllabus, ss.cos, ss.pap_seed)
+                    mcqs, failed = ai.make_mcqs_by_unit(cfg, ss.syllabus, bp, show)
+                    ss.mcqs = ai.shuffle_answers(mcqs, ss.pap_seed)
+                    ss.ai_note = f"{len(ss.mcqs)} MCQs written. Check each answer before use."
+                    if failed:
+                        ss.ai_note = (f"warn:{len(ss.mcqs)} MCQs written. Units {', '.join(map(str, failed))} could "
+                                      "not be done this time (the free AI limit may be busy); press the button again "
+                                      "in a minute.")
                 with st.spinner("Asking the AI model (about 10-30 seconds)..."):
-                    if ask_mcq:
-                        bp = qp.mcq_blueprint(ss.syllabus, ss.cos, ss.pap_seed)
-                        ss.mcqs = ai.shuffle_answers(ai.make_mcqs(cfg, ss.syllabus, bp), ss.pap_seed)
-                        ss.ai_note = f"{len(ss.mcqs)} MCQs written. Check each answer before use."
-                    else:
+                    if ask_word:
                         ss.papers, n = ai.reword(cfg, ss.syllabus, ss.papers)
                         ss.papers_edited = None
                         ss.ai_note = f"{n} questions reworded. Read them before use."
@@ -684,8 +697,9 @@ with tabs[3]:
         ss.papers_edited = edited
         with sub[-1]:
             if not ss.mcqs:
-                st.info('Press "Write 10 MCQs with AI" above: two questions from each unit, each with four '
-                        "options, the correct answer, its CO and Bloom's level.")
+                st.info(f"Press \"Write {qp.MCQ_PER_UNIT * n_units} MCQs with AI\" above: {qp.MCQ_PER_UNIT} "
+                        "questions from each unit, each with four options, the correct answer, its CO and Bloom's "
+                        "level. It takes about 10-20 seconds per unit.")
             else:
                 mp = ai.mcq_paper(ss.mcqs)
                 paper_table(mp)
