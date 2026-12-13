@@ -15,6 +15,7 @@ import os
 import random
 import re
 import sys
+import time
 from dataclasses import dataclass, replace
 
 from agentcore.parsing import extract_json
@@ -72,7 +73,7 @@ def get_config(own_key: str = "") -> AIConfig | None:
 # --------------------------------------------------------------------------- transport
 
 
-def _post(url: str, payload: dict, key: str, timeout: int = 60) -> tuple[int, str]:
+def _post(url: str, payload: dict, key: str, timeout: int = 90) -> tuple[int, str]:
     body = json.dumps(payload)
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
     if IN_BROWSER:  # Python runs in a web worker, where a synchronous request is allowed
@@ -130,6 +131,15 @@ def chat(cfg: AIConfig, system: str, user: str, max_tokens: int = 4000, temperat
         payload.pop("response_format", None)
         payload.pop("reasoning_effort", None)
         status, text = _post(url, payload, cfg.key)
+    for _ in range(2):  # the free tier counts tokens per minute: wait a little and try again
+        if status != 429:
+            break
+        m = re.search(r"try again in ([\d.]+)\s*(ms|s)", text)
+        wait = (float(m.group(1)) / (1000 if m.group(2) == "ms" else 1)) if m else 10.0
+        if wait > 40:
+            break
+        time.sleep(wait + 1)
+        status, text = _post(url, payload, cfg.key)
     if status == 413:
         raise AIError("The request was too large for the AI service's free limit. Try again in a minute.")
     if status == 429:
@@ -177,6 +187,34 @@ def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", str(s or "")).strip()
 
 
+def make_mcqs_by_unit(cfg: AIConfig, s: Syllabus, blueprint: list[Question], progress=None
+                      ) -> tuple[list[Question], list[int]]:
+    """One request per unit (keeps each inside the free tier's limits). Returns the MCQs, numbered
+    MCQ1.., and the units that failed; raises AIError only when no unit worked."""
+    units = sorted({q.unit for q in blueprint})
+    out: list[Question] = []
+    failed: list[int] = []
+    error: AIError | None = None
+    for i, u in enumerate(units):
+        if progress:
+            progress(i, len(units), u)
+        try:
+            out += make_mcqs(cfg, s, [q for q in blueprint if q.unit == u])
+        except AIError as e:
+            failed.append(u)
+            error = error or e
+            if "limit" in str(e) or "refused" in str(e) or "not available" in str(e):
+                failed += [x for x in units[i + 1:]]
+                break
+    if progress:
+        progress(len(units), len(units), None)
+    if not out:
+        raise error or AIError("The AI reply had no usable MCQs. Please try again.")
+    for n, q in enumerate(out, 1):
+        q.number = f"MCQ{n}"
+    return out, failed
+
+
 def make_mcqs(cfg: AIConfig, s: Syllabus, blueprint: list[Question]) -> list[Question]:
     """Fill the MCQ blueprint (unit, topic, CO, level) with questions, four options and the answer."""
     items = [{"id": q.number, "unit": q.unit, "topic": q.topic, "bloom_level": q.bloom} for q in blueprint]
@@ -186,6 +224,7 @@ def make_mcqs(cfg: AIConfig, s: Syllabus, blueprint: list[Question]) -> list[Que
             "- Exactly four options, one clearly correct, three plausible but wrong; no 'all of the above'.\n"
             "- Keep questions under 40 words and options under 15 words, no option letters inside options.\n"
             "- Put the correct answer in a random position.\n"
+            "- Items on the same topic must ask about different facts; never repeat a question.\n"
             'Answer as {"mcqs": [{"id": "...", "question": "...", "options": ["...", "...", "...", "..."], '
             '"answer": "A|B|C|D"}]}\n\nItems:\n' + json.dumps(items))
     try:

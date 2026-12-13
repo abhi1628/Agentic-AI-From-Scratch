@@ -288,7 +288,8 @@ def cmd_papers(a: argparse.Namespace) -> int:
             try:
                 ps, n = ai.reword(cfg, s, ps)
                 print(f"AI reworded {n} questions.")
-                ps.append(ai.mcq_paper(ai.shuffle_answers(ai.make_mcqs(cfg, s, papers.mcq_blueprint(s, cos, a.seed)), a.seed)))
+                mcqs, _failed = ai.make_mcqs_by_unit(cfg, s, papers.mcq_blueprint(s, cos, a.seed))
+                ps.append(ai.mcq_paper(ai.shuffle_answers(mcqs, a.seed)))
             except ai.AIError as e:
                 print(e)
     for p in ps:
@@ -352,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
     q = sub.add_parser("papers", help="Mid Term 1, Mid Term 2 / PUT and assignment questions from a syllabus")
     q.add_argument("syllabus")
     q.add_argument("--seed", type=int, default=0, help="another number gives another set of questions")
-    q.add_argument("--ai", action="store_true", help="reword the questions and add 10 MCQs with an AI key")
+    q.add_argument("--ai", action="store_true", help="reword the questions and add 10 MCQs per unit with an AI key")
     q.add_argument("--key", help="AI key (default: AI_API_KEY or the masked key in copo/ai_config.py)")
     q.set_defaults(func=cmd_papers)
 

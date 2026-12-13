@@ -21,7 +21,7 @@ Defaults (all can be changed by the caller):
 * Mid Term 2 / PUT: Q1-Q8, each with parts a and b, 7 marks each; Q1-Q5 cover Units 1-5 and Q6-Q8
   mix units; part a at L2-L3, part b at L3-L5; attempt any five (70 marks), the RGPV pattern.
 * Assignments: three per unit at L2, L3 and L4 (L5 for the last unit), 5 marks each.
-* MCQs: two per unit, 1 mark each, L1-L3 (written by the AI model only).
+* MCQs: ten per unit, 1 mark each, L1-L3 (written by the AI model only, one request per unit).
 """
 
 from __future__ import annotations
@@ -634,17 +634,21 @@ def assignments(s: Syllabus, cos: list[CourseOutcome], seed: int = 0, marks: int
                  sum(q.marks for q in qs))
 
 
-def mcq_blueprint(s: Syllabus, cos: list[CourseOutcome], seed: int = 0, per_unit: int = 2) -> list[Question]:
+MCQ_PER_UNIT = 10
+_MCQ_LEVELS = (1, 2, 3, 1, 2, 3, 2, 1, 2, 3)  # per unit of 10: three L1, four L2, three L3
+
+
+def mcq_blueprint(s: Syllabus, cos: list[CourseOutcome], seed: int = 0, per_unit: int = MCQ_PER_UNIT) -> list[Question]:
     """What the AI model is asked to fill in: unit, topic, CO and level of each MCQ."""
     rng = random.Random(f"mcq-{seed}")
     pick = _Picker(s, rng)
     qs = []
     for u in _units(s):
-        for _ in range(per_unit):
+        for i in range(per_unit):
             topic = pick.take(u.number)
             co = co_for(u.number, topic, cos)
-            qs.append(Question("MCQ", f"MCQ{len(qs) + 1}", "", u.number, co.id if co else "", (1, 2, 2, 3)[len(qs) % 4],
-                               1, "Theory", topic))
+            qs.append(Question("MCQ", f"MCQ{len(qs) + 1}", "", u.number, co.id if co else "",
+                               _MCQ_LEVELS[i % len(_MCQ_LEVELS)], 1, "Theory", topic))
     return qs
 
 
