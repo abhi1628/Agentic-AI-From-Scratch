@@ -8,7 +8,7 @@ import pytest
 from copo.bloom import check_co, classify
 from copo.export_excel import write_excel
 from copo.export_pdf import write_pdf
-from copo.lecture_plan import REVISION, allocate, make_plan, merge_fragments, to_csv, unit_summary
+from copo.lecture_plan import allocate, make_plan, merge_fragments, to_csv, unit_summary
 from copo.pipeline import map_course
 from copo.syllabus import Syllabus, Unit, parse_syllabus
 from copo.unitcos import (
@@ -103,7 +103,7 @@ def test_lectures_follow_hours_and_add_up():
     counts = allocate(DS.units, 54)
     assert sum(counts.values()) == 54 and counts == {1: 10, 2: 10, 3: 12, 4: 10, 5: 12}
     no_hours = [Unit(1, "A", ["a b", "c d", "e f", "g h"]), Unit(2, "B", ["i j", "k l"])]
-    assert allocate(no_hours, 9) == {1: 6, 2: 3}  # by topic count when hours are missing
+    assert allocate(no_hours, 9) == {1: 5, 2: 4}  # more topics, more lectures (by the square root of the count)
     assert sum(allocate(DS.units, 3).values()) == 5  # never fewer than one lecture per unit
 
 
@@ -116,7 +116,11 @@ def test_plan_covers_every_topic_in_order():
         assert {x.co for x in rows} == {f"CO{u.number}"} and rows[0].bloom_level == cos[u.number - 1].bloom_level
         for t in merge_fragments(u.topics):
             assert any(x.topic.startswith(t) for x in rows), t
-    assert plan[9].topic == REVISION  # a unit with spare time ends with revision
+    assert plan[9].topic == "Unit 1 revision, problem solving and doubt clearing"  # spare time ends in revision
+    assert not any("(contd.)" in x.topic for x in plan) and sum("revision" in x.topic for x in plan) >= 4
+    assert any(x.topic.endswith("solved numerical problems") for x in plan)  # practice suited to the topic
+    bare = make_plan([Unit(1, "Ecosystems", [])], [], 5)
+    assert [x.topic for x in bare][0].startswith("Ecosystems") and "revision" in bare[-1].topic
     short = make_plan(DS.units, cos, 10)
     assert len(short) == 10 and all(x.topic for x in short)  # few lectures: neighbouring topics grouped
     assert "; " in short[0].topic
@@ -273,3 +277,17 @@ def test_etc_is_not_a_topic():
                        "stacks, etc.\n")
     plan = make_plan(s.units, unit_cos(s), 20)
     assert not any(x.topic.strip(" .").lower() in ("etc", "etc.") for x in plan)
+
+
+def test_photo_text_misreads_and_bullets():
+    from copo.ocr import tidy
+    from copo.papers import unit_topics
+
+    text = tidy("ES301 Energy and Environment\nModuie 1: Introduction to Energy Science:\nIntroduction to energy "
+                "systems; Fossil fuels\nModwie2: Ecosystems\n= Concept of an ecosystem; Food chains\n"
+                "Module 3: Biodiversity\n« Definition: genetic diversity; os ma Clete ey YS sow Sr oR\n")
+    s = parse_syllabus(text)
+    assert [u.title for u in s.units] == ["Introduction to Energy Science", "Ecosystems", "Biodiversity"]
+    assert s.units[1].topics[0] == "Concept of an ecosystem"
+    assert all("Clete" not in t for u in s.units for t in unit_topics(u))  # junk never reaches the papers
+    assert all("Clete" not in x.topic for x in make_plan(s.units, unit_cos(s), 12))

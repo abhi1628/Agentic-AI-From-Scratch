@@ -63,7 +63,7 @@ def test_numerical_only_where_the_topic_has_numbers(ds, se):
     s, cos = ds
     put = papers.mid_term_2(s, cos)
     nums = [q for q in put.questions if q.kind == "Numerical"]
-    assert len(nums) >= 4 and all(re.search(r"\d|A-B", q.text) for q in nums)
+    assert len(nums) >= 4 and all(re.search(r"\d|A-B|infix", q.text) for q in nums)
     assert papers.is_numerical("Hashing: hash functions, collision resolution")
     assert papers.is_numerical("Dijkstra's shortest path")
     assert papers.is_numerical("COCOMO model")
@@ -140,6 +140,13 @@ class _Fake(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _send(self, content):
+        out = json.dumps({"choices": [{"message": {"content": json.dumps(content)}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(out)
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         _Fake.seen.append((self.headers.get("Authorization"), body))
@@ -160,7 +167,19 @@ class _Fake(BaseHTTPRequestHandler):
             self.wfile.write(b'{"error": {"message": "Rate limit reached. Please try again in 55s."}}')
             return
         user = body["messages"][1]["content"]
+        if '"lectures"' in user:
+            k = int(re.search(r"exactly (\d+) lectures", user).group(1))
+            unit = re.search(r"Unit (\d+):", user).group(1)
+            self._send({"lectures": [f"{i}. Lecture {i} of unit {unit}: a specific topic" for i in range(1, k + 1)]})
+            return
+        if '{"text"' in user:
+            self._send({"text": user.split("OCR text:\n", 1)[1].replace("spocks", "species")})
+            return
         items = json.loads(user[user.rindex("\n[") + 1:])
+        if '"cos"' in user:
+            self._send({"cos": [{"id": it["id"], "text": f"{it['verbs'][0].capitalize()} the main ideas of the units "
+                                 f"{it['units']} using clear examples from the syllabus topics"} for it in items]})
+            return
         if '"mcqs"' in user:
             content = {"mcqs": [{"id": it["id"], "question": f"Which statement about {it['topic']} is correct ({it['id']})?",
                                  "options": ["A) first", "second", "third", "fourth"], "answer": "A"} for it in items]}
@@ -282,6 +301,13 @@ def test_app_question_papers_tab(fake_ai, monkeypatch):
     _Fake.mode = "429"
     at.button(key="pap_mcq").click().run()
     assert "limit" in at.session_state.ai_note and len(at.session_state.mcqs) == 50  # earlier MCQs kept
+    _Fake.mode = "ok"
+    before = [c.statement for c in at.session_state.cos]
+    at.button(key="co_ai").click().run()
+    assert not at.exception and [c.statement for c in at.session_state.cos] != before
+    at.button(key="lec_ai").click().run()
+    assert not at.exception and at.session_state.lectures[0].topic.startswith("Lecture 1 of unit 1")
+    assert len(at.session_state.lectures) == 54
 
 
 def test_retired_and_missing_models_fall_back(ds, fake_ai, monkeypatch):
@@ -336,3 +362,33 @@ def test_coding_questions_for_programming_subjects():
     assert "is-a relationship" in topics and not any("\u2018" in t or "'" in t for t in topics)
     assert not papers.is_coding("sequence, activity and class diagrams")
     assert papers.course_language(__import__("copo.syllabus").syllabus.Syllabus(title="Programming in Python")) == "Python"
+
+
+def test_ai_backup_for_cos_lecture_plan_and_photos(ds, fake_ai):
+    from copo.lecture_plan import make_plan, plan_from_titles
+    from copo.ocr import readable
+
+    s, cos = ds
+    cfg = ai.get_config("gsk_teacher")
+    new = ai.write_cos(cfg, s, cos)
+    assert [c.bloom_level for c in new] == [c.bloom_level for c in cos] and [c.units for c in new] == [c.units for c in cos]
+    assert new[0].statement != cos[0].statement and new[0].statement.endswith(".")
+    counts = {1: 4, 2: 3, 3: 3, 4: 2, 5: 2}
+    titles = ai.lecture_titles(cfg, s, counts)
+    assert {u: len(t) for u, t in titles.items()} == counts and titles[1][0] == "Lecture 1 of unit 1: a specific topic"
+    plan = plan_from_titles(s.units, cos, titles, make_plan(s.units, cos, 14, counts))
+    assert len(plan) == 14 and [x.number for x in plan] == list(range(1, 15)) and plan[4].co == "CO2"
+    text = "Module 3: Biodiversity\nIntroduction - Definition: genetic, spocks and ecosystem diversity"
+    assert "species" in ai.clean_ocr(cfg, text)
+    assert readable("os ma Clete 8 ey YS sow Sr oR HEE arn SEER ier my ym") < 0.4
+    assert readable(text) > 0.8
+
+
+def test_no_coding_questions_outside_programming_courses():
+    from copo.syllabus import parse_syllabus
+
+    s = parse_syllabus("ES301 Energy and Environment\nModule 1: Ecosystems\nStructure and function of an ecosystem; "
+                       "Food chains and food webs; Ecological pyramids; Energy flow in the ecosystem\n"
+                       "Module 2: Pollution\nAir pollution; Water pollution; Noise pollution; Solid waste management\n")
+    assert not papers.is_programming_course(s)
+    assert all(q.kind != "Coding" for p in papers.all_papers(s, unit_cos(s)) for q in p.questions)
