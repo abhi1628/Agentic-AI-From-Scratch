@@ -259,3 +259,17 @@ def test_pos_only_exports(tmp_path):
     m, issues = map_course(Course("CS301", "Data Structures"), unit_cos(DS), psos=[])
     assert [o.id for o in m.outcomes][-1] == "PO11"
     assert write_excel(m, tmp_path / "x.xlsx", issues).exists() and write_pdf(m, tmp_path / "x.pdf", issues).exists()
+
+
+def test_etc_is_not_a_topic():
+    from copo.lecture_plan import make_plan
+    from copo.syllabus import _split_topics, parse_syllabus
+
+    assert _split_topics("Singly linked list, Doubly linked list, etc. Application of linked list etc.") == [
+        "Singly linked list", "Doubly linked list", "Application of linked list"]
+    assert _split_topics("Arrays, structures and so on; e.g. queues") == ["Arrays", "structures", "queues"]
+    s = parse_syllabus("CS301 Data Structures\nUnit I Linked list\nSingly linked list, Circular linked list, Doubly "
+                       "linked list, etc. Application of linked list, etc.\nUnit II Stacks\nStacks as ADT, multiple "
+                       "stacks, etc.\n")
+    plan = make_plan(s.units, unit_cos(s), 20)
+    assert not any(x.topic.strip(" .").lower() in ("etc", "etc.") for x in plan)
