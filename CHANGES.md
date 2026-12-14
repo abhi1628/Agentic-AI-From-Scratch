@@ -1,5 +1,19 @@
 # Changes
 
+## 1.7.1 (2026-12-14)
+
+- **Lecture titles say what is taught**: a syllabus line with a list in it is no longer cut into
+  one-word lectures such as "Wind", "Water" or "Soil pollution". Each lecture keeps the line's
+  context: "Soil pollution and Marine pollution: definition, causes, effects and control measures",
+  "Remedies & alternatives for fossil fuels: wave, tidal and hydrogen", "Forest ecosystem:
+  introduction, types, structure and function". A one-word item stays with the topic before it,
+  and "its problems and concerns" joins the topic it belongs to.
+- When a unit has spare lectures, a long list is first split into lectures of its own (each with
+  its context) before practice lectures are added.
+- The units table shows the topics as written (commas and semicolons kept), and the AI lecture
+  writer gets them the same way and is told never to give a bare one-word title.
+- 1 new test (163 in total).
+
 ## 1.7.0 (2026-12-14)
 
 - **Photos and screenshots read properly**: small pictures are enlarged before reading (a 318-pixel
