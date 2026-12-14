@@ -1,5 +1,30 @@
 # Changes
 
+## 1.7.0 (2026-12-14)
+
+- **Photos and screenshots read properly**: small pictures are enlarged before reading (a 318-pixel
+  wide screenshot went from random letters to readable text), transparent PNGs get a white
+  background, and the reader's confidence is passed back. Misread headings such as "Moduie 1",
+  "Modwie 3" or "Module2" are still recognised, and bullets that OCR turns into "=", "+" or "«" are
+  removed.
+- **Junk text never reaches the COs, plan or papers**: a readability check (share of real-looking
+  words) rejects a picture that came out as random letters, with a plain message, and drops
+  unreadable topics from a picture that is mostly fine.
+- **AI as a backup** (with the shared or the teacher's own key): misread words in a photographed
+  syllabus are corrected automatically (and the course code and title recovered); new buttons
+  "Improve the CO wording with AI" (keeps each CO's units and Bloom level) and "Write the lecture
+  topics with AI" (keeps each unit's number of lectures, one request per unit, with progress).
+- **Better lecture plans without AI**: no more "(contd.)" copies or a pile of revision lectures. A
+  unit opens with an introduction when there is room, every topic gets its lecture, spare lectures
+  become practice that suits the topic (solved numerical problems, programs and worked examples,
+  examples and applications, case study), and the unit ends with one revision lecture. A unit with
+  only a title still gets a sensible sequence. Lectures are shared by the square root of each unit's
+  topic count, so a unit listing many short items does not take twice the time.
+- Coding questions only for programming courses (an environment course that mentions "function" no
+  longer gets one); single-word list items ("Wind", "Solar") are not used as exam topics when the
+  unit has better ones; a unit is "algorithmic" only with two different programming words.
+- 3 new tests (162 in total).
+
 ## 1.6.4 (2026-12-14)
 
 - **"etc." is no longer a topic**: the syllabus reader drops "etc.", "and so on", "e.g." and similar
