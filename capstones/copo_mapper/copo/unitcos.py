@@ -175,7 +175,7 @@ def write_co(level: int, units: list[Unit], course_type: str = "theory") -> str:
     if level == 2:
         return f"Explain the concepts of {subj}, including {topics}."
     if level == 3:
-        if _ALGORITHMIC.search(text):
+        if len({m.group(0).lower() for m in _ALGORITHMIC.finditer(text)}) >= 2:  # one stray "function" does not make a unit algorithmic
             return f"Implement {topics} to solve given problems on {subj}."
         if _MATHEMATICAL.search(text):
             return f"Solve engineering problems on {subj} using {topics}."

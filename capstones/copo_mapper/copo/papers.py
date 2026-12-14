@@ -36,6 +36,7 @@ from agentcore.retrieval import tokenize
 from .bloom import LEVEL_NAMES
 from .lecture_plan import merge_fragments
 from .model import CourseOutcome
+from .ocr import readable
 from .syllabus import Syllabus, Unit
 from .unitcos import _GENERIC_TOPIC, _JUNK, _clean_topic
 
@@ -467,9 +468,22 @@ def course_language(s: Syllabus) -> str:
     return "C++ or Java" if _OOP.search(text) else "a programming language of your choice"
 
 
+def is_programming_course(s: Syllabus) -> bool:
+    """Coding questions only for programming subjects: a language is named, or the course is about OOP,
+    or at least three of its topics are programming topics. An environment course that mentions
+    "function" once is not one."""
+    text = " ".join([s.title, *(u.title + " " + " ".join(u.topics) for u in s.units)])
+    if any(re.search(pat, text, re.I) for pat, _ in _LANGS) or _OOP.search(text):
+        return True
+    return sum(1 for u in s.units for t in u.topics if is_coding(t)) >= 3
+
+
 def _coding(topic: str, level: int, lang: str) -> str:
     task = coding_family(topic) or "Write a {lang} program to demonstrate " + topic + "."
     text = task.format(lang=lang, dtor=" and a destructor" if "C++" in lang else "")
+    text = text.replace("Write a a programming language of your choice program", "Write a program, in a language of "
+                        "your choice,").replace("recursive a programming language of your choice function",
+                                                "recursive function")
     if level == 4:
         text += " Explain how the output shows the concept."
     elif level >= 5:
@@ -494,13 +508,17 @@ def unit_topics(u: Unit) -> list[str]:
         c = _clean_topic(re.sub(r"\b(is|has) a\b(?= relationship)", r"\1-a", _QUOTES.sub("", t)))
         if c and len(c.split()) == 1 and (c.lower().endswith("ly") or len(c) < 4):
             continue  # "singly" (from "singly, doubly and circular lists"), "IO"
+        if c and readable(c) < 0.5:
+            continue  # misread text from a picture
         if c and not _GENERIC_TOPIC.match(c) and not _JUNK.search(c) and 1 <= len(c.split()) <= 9:
             out.append(c)
     title = _clean_topic(u.title)
     if not out and title:
         out = [title]
     seen: set[str] = set()
-    return [t for t in out if not (t in seen or seen.add(t))]
+    out = [t for t in out if not (t in seen or seen.add(t))]
+    longer = [t for t in out if len(t.split()) >= 2]
+    return longer if len(longer) >= 4 else out  # "Wind", "Solar" are list items, not exam topics
 
 
 def co_for(unit: int, topic: str, cos: list[CourseOutcome]) -> CourseOutcome | None:
@@ -517,6 +535,7 @@ class _Picker:
     def __init__(self, s: Syllabus, rng: random.Random):
         self.rng = rng
         self.lang = course_language(s)
+        self.programming = is_programming_course(s)
         self.used_tasks: set[str] = set()
         self.left = {}
         for u in s.units:
@@ -532,12 +551,12 @@ class _Picker:
             self.rng.shuffle(pool)
         if numerical is not None:
             for i, t in enumerate(pool):
-                if is_practical(t) == numerical:
+                if (is_numerical(t) or (self.programming and is_coding(t))) == numerical:
                     return pool.pop(i)
         return pool.pop(0)
 
     def has_numerical(self, unit: int) -> bool:
-        return any(is_practical(t) for t in self.all.get(unit, []))
+        return any(is_numerical(t) or (self.programming and is_coding(t)) for t in self.all.get(unit, []))
 
     def other(self, unit: int, not_this: str) -> str:
         cands = [t for t in self.all.get(unit, []) if t != not_this]
@@ -552,7 +571,7 @@ def _question(paper: str, number: str, unit: Unit, level: int, marks: int, pick:
     if level >= 3:  # a numerical with data first, then a program, then a numerical the teacher fills in
         if numerical_family(topic):
             kind = "Numerical"
-        elif is_coding(topic) and want_numerical and coding_family(topic) not in pick.used_tasks:
+        elif pick.programming and is_coding(topic) and want_numerical and coding_family(topic) not in pick.used_tasks:
             kind = "Coding"  # programs only where the paper asks for a practical question, each task once
             pick.used_tasks.add(coding_family(topic))
         elif is_numerical(topic):

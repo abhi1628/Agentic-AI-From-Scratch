@@ -338,6 +338,95 @@ def _reword_items(cfg: AIConfig, s: Syllabus, items: list[dict]) -> dict[str, st
             (data.get("questions", []) if isinstance(data, dict) else data or []) if isinstance(m, dict)}
 
 
+def clean_ocr(cfg: AIConfig, text: str) -> str:
+    """Correct the misread words of a syllabus read from a picture, keeping its layout and content.
+    Returns the corrected text, or raises AIError (the caller keeps the text it had)."""
+    from .ocr import readable
+
+    user = ("The syllabus below was read from a photo by OCR and has misread words (for example 'spocks' for "
+            "'species', 'Moduie' for 'Module', '9' for 'to'). Correct the misread words only. Keep every line, "
+            "heading, unit or module number, list and punctuation as it is; do not add, remove, summarise or "
+            "reorder anything. Drop lines that are pure noise (random letters). If the course code and title "
+            "appear (even garbled, e.g. in a table at the top), put them on the first line as 'CODE Title'.\n"
+            'Answer as {"text": "..."}\n\nOCR text:\n' + text[:12000])
+    try:
+        data = extract_json(chat(cfg, "You correct OCR mistakes in Indian university syllabi. You answer with JSON "
+                                      "only.", user, max_tokens=8000, temperature=0.0))
+    except ValueError as e:
+        raise AIError("The AI reply could not be read.") from e
+    fixed = str(data.get("text", "") if isinstance(data, dict) else "").strip()
+    if not fixed or not 0.5 <= len(fixed) / max(1, len(text)) <= 1.6 or readable(fixed) < readable(text) - 0.03:
+        raise AIError("The AI correction did not look right, so the text as read is used.")
+    return fixed
+
+
+def write_cos(cfg: AIConfig, s: Syllabus, cos: list) -> list:
+    """Better wording for each CO, keeping its units and Bloom level (the verb must stay at that level).
+    A CO whose new wording is unusable keeps its old wording."""
+    from .bloom import VERBS, classify
+    from .model import CourseOutcome
+
+    items = [{"id": c.id, "units": c.units, "bloom_level": c.bloom_level,
+              "verbs": VERBS.get(c.bloom_level, [])[:12], "draft": c.statement} for c in cos]
+    user = (f"{_course(s)}\n\nWrite one Course Outcome (CO) for each item, for an NBA course file. Rules:\n"
+            "- Start with ONE measurable action verb from the item's verbs (it sets the Bloom's level).\n"
+            "- Cover the main topics of the item's units, in the syllabus's own terms; one sentence, 15 to 35 words.\n"
+            "- No 'students will be able to', no 'understand', 'know' or 'learn'.\n"
+            'Answer as {"cos": [{"id": "...", "text": "..."}]}\n\nItems:\n' + json.dumps(items))
+    try:
+        data = extract_json(chat(cfg, SYSTEM, user, temperature=0.3))
+    except ValueError as e:
+        raise AIError("The AI reply could not be read. The COs are unchanged.") from e
+    got = {str(m.get("id")): _clean(m.get("text")) for m in
+           (data.get("cos", []) if isinstance(data, dict) else data or []) if isinstance(m, dict)}
+    out, n = [], 0
+    for c in cos:
+        t = got.get(c.id, "").rstrip(".") + "."
+        lvl = classify(t).level
+        if 8 <= len(t.split()) <= 45 and abs(lvl - c.bloom_level) <= 1 and lvl:
+            out.append(CourseOutcome.make(c.id, t, list(c.units)))
+            n += 1
+        else:
+            out.append(c)
+    if n == 0:
+        raise AIError("The AI's COs could not be used. The COs are unchanged.")
+    return out
+
+
+def lecture_titles(cfg: AIConfig, s: Syllabus, counts: dict[int, int], progress=None) -> dict[int, list[str]]:
+    """Exactly counts[unit] lecture titles for each unit, in teaching order, one request per unit.
+    Units the AI could not do are left out of the result (the caller keeps its own plan for them)."""
+    out: dict[int, list[str]] = {}
+    units = [u for u in s.units if counts.get(u.number)]
+    for i, u in enumerate(units):
+        if progress:
+            progress(i, len(units), u.number)
+        k = counts[u.number]
+        user = (f"Course: {s.code} {s.title}\nUnit {u.number}: {u.title}\nTopics: {'; '.join(u.topics)[:1500]}\n\n"
+                f"Make a lecture plan for this unit with exactly {k} lectures of about one hour, in teaching order. "
+                "Cover every topic of the unit; split big topics over several lectures, and give each lecture a "
+                "specific title (3 to 14 words) saying what is taught, e.g. 'Dijkstra's algorithm: working and a "
+                "solved example'. Use the last lecture for revision only if there is room. No numbering.\n"
+                'Answer as {"lectures": ["...", "..."]}')
+        try:
+            data = extract_json(chat(cfg, SYSTEM, user, max_tokens=3000, temperature=0.3))
+            titles = [_clean(t) for t in (data.get("lectures", []) if isinstance(data, dict) else data or [])]
+            titles = [re.sub(r"^(lecture\s*)?\d+\s*[.:)-]\s*", "", t, flags=re.I) for t in titles if t]
+            titles = [t for t in titles if 2 <= len(t.split()) <= 25]
+            if len(titles) >= k:
+                out[u.number] = titles[:k]
+            elif len(titles) >= max(1, k - 2):
+                out[u.number] = titles + [f"Unit {u.number} revision, problem solving and doubt clearing"] * (k - len(titles))
+        except (AIError, ValueError) as e:
+            if "limit" in str(e) or "refused" in str(e) or "not available" in str(e):
+                break
+    if progress:
+        progress(len(units), len(units), None)
+    if not out:
+        raise AIError("The AI could not make the lecture plan this time. The plan is unchanged.")
+    return out
+
+
 def mcq_paper(mcqs: list[Question]) -> Paper:
     return Paper("mcq", "Multiple-choice questions", "Choose the correct option. Each question carries 1 mark.",
                  mcqs, len(mcqs))

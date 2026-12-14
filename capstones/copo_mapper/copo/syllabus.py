@@ -72,7 +72,7 @@ def read_text(path: str | Path) -> str:
 
 
 _UNIT = re.compile(
-    r"^\s*(?:unit|module|chapter)\s*(?:no\.?)?\s*[-:.\u2013\u2014]?\s*([ivx]+|\d+)\b\s*[-:.)\u2013\u2014]?\s*(.*)$",
+    r"^\s*(?:un[i1l]t|m[o0]d(?!els?\b|es?\b)[a-z1|]{1,4}|chapter)\s*(?:no\.?)?\s*[-:.\u2013\u2014]?\s*([ivx]+|\d+)\b\s*[-:.)\u2013\u2014]?\s*(.*)$",
     re.I | re.M,
 )
 _HOURS = re.compile(r"[\(\[]?\s*(\d{1,2})\s*(?:hours|hrs|hr|h|lectures|periods|l)\s*[\)\]]?\s*$", re.I)

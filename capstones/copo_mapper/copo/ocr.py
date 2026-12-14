@@ -52,11 +52,31 @@ def make_job(files: list[tuple[str, bytes]], libs: dict[str, str] | None = None)
     }
 
 
+_WORD = re.compile(r"[A-Za-z]+")
+_VOWEL = re.compile(r"[aeiouyAEIOUY]")
+
+
+def readable(text: str) -> float:
+    """Share of words that look like real words (0..1). OCR of a blurred or tiny picture gives short
+    vowel-less fragments and random capitals ("os ma Clete 8 ey YS sow Sr oR"); syllabus text is
+    mostly longer words. 0.6 or more reads as text."""
+    words = _WORD.findall(text)
+    if not words:
+        return 0.0
+    good = sum(1 for w in words if (len(w) >= 4 and _VOWEL.search(w) and (w.islower() or w.istitle() or w.isupper()))
+               or w.lower() in _SHORT)
+    return good / len(words)
+
+
+_SHORT = set("a an and are as at be by for in is it of on or the to its use ai io ip os db oop sql c".split())
+
+
 def tidy(text: str) -> str:
     """Undo typical OCR artefacts before the syllabus reader sees the text."""
     text = text.replace("—", "-").replace("|", "I" if False else "|")
     text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)  # words hyphenated across lines
-    text = re.sub(r"^\s*[•●▪*]\s*", "", text, flags=re.M)  # bullets
+    text = re.sub(r"^\s*[•●▪*=«»+~·■□➢►✓-]+\s+", "", text, flags=re.M)  # bullets (and what OCR makes of them)
+    text = re.sub(r"^\s*[•●▪«»■□➢►✓]\s*", "", text, flags=re.M)
     text = re.sub(r"[ \t]{2,}", " ", text)
     return text
 
@@ -123,7 +143,21 @@ export default function (component) {
           pages.push(canvas);
         }
       } else {
-        pages = data.images.map((im) => "data:" + im.mime + ";base64," + im.b64);
+        // Small pictures (screenshots, WhatsApp images) read badly: enlarge them so the letters are
+        // about 30-40 pixels tall, the size the reader works best at.
+        say("Preparing the picture...", 12);
+        for (const im of data.images) {
+          const img = new Image();
+          await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error("not a picture")); img.src = "data:" + im.mime + ";base64," + im.b64; });
+          const k = Math.min(4, Math.max(1, 2400 / Math.max(1, img.naturalWidth)));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.naturalWidth * k); canvas.height = Math.round(img.naturalHeight * k);
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);  // transparent PNGs
+          ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          pages.push(canvas);
+        }
       }
       let current = 0;
       const worker = await Tesseract.createWorker("eng", 1, {
@@ -139,14 +173,16 @@ export default function (component) {
         },
       });
       const parts = [];
+      let conf = 0;
       for (current = 0; current < pages.length; current++) {
         const { data: out } = await worker.recognize(pages[current]);
         parts.push(out.text);
+        conf += (out.confidence || 0) / pages.length;
       }
       await worker.terminate();
       say("Done. The text is being read into units.", 100);
       job.done = true;
-      setTriggerValue("text", { id: data.id, text: parts.join("\n\n") });
+      setTriggerValue("text", { id: data.id, text: parts.join("\n\n"), confidence: Math.round(conf) });
     } catch (err) {
       say("Could not read this file: " + (err && err.message ? err.message : err), 100);
       setTriggerValue("text", { id: data.id, error: String(err && err.message ? err.message : err) });

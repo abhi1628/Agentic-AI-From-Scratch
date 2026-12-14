@@ -52,7 +52,9 @@ class Lecture:
 def weights(units: list[Unit]) -> dict[int, float]:
     if units and all(u.hours for u in units):
         return {u.number: float(u.hours) for u in units}
-    return {u.number: float(max(1, len(merge_fragments(u.topics)))) for u in units}
+    # square root of the topic count: a unit listing 22 short items (Acts, case studies) needs more time
+    # than one with 12, but not twice as much
+    return {u.number: max(1, len(plan_topics(u))) ** 0.5 for u in units}
 
 
 def allocate(units: list[Unit], total: int = DEFAULT_TOTAL) -> dict[int, int]:
@@ -79,8 +81,18 @@ def merge_fragments(topics: list[str]) -> list[str]:
     -> ['Insertion, selection, merge and quick sort']."""
     out: list[str] = []
     run: list[str] = []
+    pending = ""  # "Linked lists: singly" + "doubly and circular linked lists"
     for t in (x.strip() for x in topics):
         if not t:
+            continue
+        if pending:
+            if " and " in t or len(t.split()) == 1:
+                t, pending = f"{pending}, {t}", ""
+            else:
+                out.append(pending)
+                pending = ""
+        if re.search(r":\s*\w+$", t) and len(t.split()) <= 4 and not run:
+            pending = t
             continue
         if len(t.split()) == 1:
             run.append(t)
@@ -93,15 +105,42 @@ def merge_fragments(topics: list[str]) -> list[str]:
             out.append(t)
         run = []
     out.extend(run)
+    if pending:
+        out.append(pending)
     return [t[:1].upper() + t[1:] for t in out]
 
 
-def _spread(topics: list[str], k: int) -> list[str]:
-    """k lecture titles covering the topics in order."""
+def _cap(t: str) -> str:
+    return t[:1].upper() + t[1:]
+
+
+def _follow_up(topic: str, n: int) -> str:
+    """Title for the n-th extra lecture on a topic: practice that suits the topic, never just "(contd.)"."""
+    from .papers import is_coding, is_numerical
+
+    if is_numerical(topic):
+        kinds = ["solved numerical problems", "practice problems and discussion"]
+    elif is_coding(topic):
+        kinds = ["programs and worked examples", "programming practice"]
+    else:
+        kinds = ["examples and applications", "case study and discussion", "comparison and review"]
+    words = topic.split()
+    short = topic if len(words) <= 7 else " ".join(words[:6]).rstrip(",;:&-–") + "..."
+    return f"{short}: {kinds[n % len(kinds)]}"
+
+
+_INTRO = re.compile(r"^\s*(introduction|overview|basics|fundamentals|preliminar)", re.I)
+
+
+def _spread(topics: list[str], k: int, title: str = "", number: int = 0) -> list[str]:
+    """k lecture titles covering the topics in order: an introduction when there is room, every topic,
+    practice lectures on the longest topics, and one revision lecture at the end of the unit."""
     if k <= 0:
         return []
-    if not topics:
-        return [REVISION] * k
+    name = title.strip() or f"Unit {number}"
+    if not topics:  # nothing but a title: still a sensible sequence
+        topics = [f"{name}: basic concepts and terminology", f"{name}: methods and techniques",
+                  f"{name}: applications"]
     if k < len(topics):  # group neighbours
         size, extra = divmod(len(topics), k)
         out, i = [], 0
@@ -110,18 +149,32 @@ def _spread(topics: list[str], k: int) -> list[str]:
             out.append("; ".join(topics[i:i + n]))
             i += n
         return out
+    intro = 1 if k >= len(topics) + 3 and title and not _INTRO.match(title) else 0
     revision = 1 if k >= len(topics) + 2 else 0
-    spare = k - len(topics) - revision
+    spare = k - len(topics) - revision - intro
     extra = {i: 0 for i in range(len(topics))}
-    # longest topics get the spare lectures first, round-robin
-    order = sorted(range(len(topics)), key=lambda i: (-len(topics[i].split()), i))
+    order = sorted(range(len(topics)), key=lambda i: (-len(topics[i].split()), i))  # longest topics first
     for j in range(spare):
         extra[order[j % len(order)]] += 1
-    out = []
+    out = [f"Introduction to {name}: overview, need and scope"] if intro else []
     for i, t in enumerate(topics):
         out.append(t)
-        out.extend([f"{t} (contd.)"] * extra[i])
-    return out + [REVISION] * revision
+        out.extend(_follow_up(t, n) for n in range(extra[i]))
+    if revision:
+        out.append(f"Unit {number} revision, problem solving and doubt clearing" if number else REVISION)
+    return out
+
+
+def plan_topics(u: Unit) -> list[str]:
+    """The unit's topics as lecture titles: fragments rejoined, filler and misread text left out."""
+    from .ocr import readable
+
+    out = []
+    for t in merge_fragments(u.topics):
+        t = re.sub(r"\s+", " ", t).strip(" .;:-")
+        if len(t) > 2 and readable(t) >= 0.5:
+            out.append(_cap(t))
+    return out
 
 
 def _best_co(topic: str, cos: list[CourseOutcome]) -> CourseOutcome | None:
@@ -140,10 +193,30 @@ def make_plan(units: list[Unit], cos: list[CourseOutcome], total: int = DEFAULT_
     lectures: list[Lecture] = []
     for u in units:
         covering = [c for c in cos if u.number in c.units]
-        for title in _spread(merge_fragments(u.topics), counts.get(u.number, 0)):
-            co = _best_co(title, covering) if title != REVISION else (covering[-1] if covering else None)
+        for title in _spread(plan_topics(u), counts.get(u.number, 0), u.title, u.number):
+            revision = title == REVISION or title.startswith(f"Unit {u.number} revision")
+            co = _best_co(title, covering) if not revision else (covering[-1] if covering else None)
             lectures.append(Lecture(len(lectures) + 1, u.number, title, co.id if co else "",
                                     co.bloom_level if co else 0))
+    return lectures
+
+
+def plan_from_titles(units: list[Unit], cos: list[CourseOutcome], titles: dict[int, list[str]],
+                     fallback: list[Lecture]) -> list[Lecture]:
+    """A plan from lecture titles per unit (e.g. written by an AI model); units without titles keep their
+    lectures from `fallback`. Each lecture gets the unit's best-matching CO, as in make_plan."""
+    lectures: list[Lecture] = []
+    for u in units:
+        covering = [c for c in cos if u.number in c.units]
+        if u.number in titles:
+            for t in titles[u.number]:
+                revision = "revision" in t.lower()
+                co = (covering[-1] if covering else None) if revision else _best_co(t, covering)
+                lectures.append(Lecture(len(lectures) + 1, u.number, t, co.id if co else "", co.bloom_level if co else 0))
+        else:
+            for x in fallback:
+                if x.unit == u.number:
+                    lectures.append(Lecture(len(lectures) + 1, x.unit, x.topic, x.co, x.bloom_level))
     return lectures
 
 
