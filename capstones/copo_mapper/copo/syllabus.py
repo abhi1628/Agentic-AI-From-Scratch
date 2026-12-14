@@ -106,7 +106,18 @@ def _split_topics(text: str) -> list[str]:
         else:
             current += ch
     parts.append(current)
-    return [p.strip(" .-") for p in parts if len(p.strip(" .-")) > 2]
+    out = []
+    for p in parts:
+        p = _TRAILING_FILLER.sub("", p.strip(" .-")).strip(" .,;:-")
+        if len(p) > 2 and not _FILLER.match(p):
+            out.append(p)
+    return out
+
+
+# "etc.", "and so on", "e.g." and the like are not topics: drop them alone, and trim them off the end
+_FILLER = re.compile(r"^(etc|and so on|and so forth|and others|others|and more|and many more|so on|e\.?g|i\.?e|"
+                     r"like|such as|including|related topics|various|miscellaneous)\.?$", re.I)
+_TRAILING_FILLER = re.compile(r"[\s,]*\b(etc|and so on|and so forth|and many more|and more)\b\.*\s*$", re.I)
 
 
 _NUMBERED = re.compile(r"^\s*\(?(\d{1,2}|[ivx]{1,4})\s*[.)]\s+(\S.*)$", re.I | re.M)
