@@ -1,5 +1,12 @@
 # Changes
 
+## 1.6.4 (2026-12-14)
+
+- **"etc." is no longer a topic**: the syllabus reader drops "etc.", "and so on", "e.g." and similar
+  filler between commas, and trims it off the end of a topic, so the lecture plan, COs and question
+  papers no longer show "Etc" as a lecture or question topic.
+- 1 new test (159 in total).
+
 ## 1.6.3 (2026-12-13)
 
 - **Exactly 10 MCQs per unit**: when the AI's answer for an item is unusable (a repeated option, a
