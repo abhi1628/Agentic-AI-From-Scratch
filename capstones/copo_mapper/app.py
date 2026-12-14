@@ -318,7 +318,8 @@ with tabs[0]:
                          expanded=len(s.units) <= 1):
             st.caption("Fix a title or topic here if the file was read wrongly. Separate topics with commas or semicolons. "
                        "Add a row for a missing unit.")
-            udf = pd.DataFrame([{"Unit": u.number, "Title": u.title, "Topics": "; ".join(u.topics), "Hours": u.hours}
+            udf = pd.DataFrame([{"Unit": u.number, "Title": u.title, "Topics": u.body or "; ".join(u.topics),
+                                 "Hours": u.hours}
                                 for u in s.units])
             edited_units = st.data_editor(
                 udf, hide_index=True, width="stretch", num_rows="dynamic", key=f"units_editor_{ss.editor_v}",
@@ -333,9 +334,11 @@ with tabs[0]:
                 if pd.isna(r["Unit"]) and not str(r["Title"] or "").strip():
                     continue
                 n = int(r["Unit"]) if not pd.isna(r["Unit"]) else len(new_units) + 1
-                topics = [t for t in _split_topics(str(r["Topics"] or "")) if t != "nan"]
+                written = str(r["Topics"] or "").strip()
+                written = "" if written == "nan" else written
+                topics = _split_topics(written)
                 hours = int(r["Hours"]) if not pd.isna(r["Hours"]) and r["Hours"] else None
-                new_units.append(Unit(n, str(r["Title"] or f"Unit {n}"), topics, hours))
+                new_units.append(Unit(n, str(r["Title"] or f"Unit {n}"), topics, hours, written))
             if not unchanged and new_units:
                 s.units = new_units
                 if ss.get("co_source", "auto") == "auto":
