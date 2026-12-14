@@ -402,11 +402,12 @@ def lecture_titles(cfg: AIConfig, s: Syllabus, counts: dict[int, int], progress=
         if progress:
             progress(i, len(units), u.number)
         k = counts[u.number]
-        user = (f"Course: {s.code} {s.title}\nUnit {u.number}: {u.title}\nTopics: {'; '.join(u.topics)[:1500]}\n\n"
+        user = (f"Course: {s.code} {s.title}\nUnit {u.number}: {u.title}\nTopics: {(u.body or '; '.join(u.topics))[:1500]}\n\n"
                 f"Make a lecture plan for this unit with exactly {k} lectures of about one hour, in teaching order. "
                 "Cover every topic of the unit; split big topics over several lectures, and give each lecture a "
                 "specific title (3 to 14 words) saying what is taught, e.g. 'Dijkstra's algorithm: working and a "
-                "solved example'. Use the last lecture for revision only if there is room. No numbering.\n"
+                "solved example' or 'Soil pollution: causes, effects and control'; never a bare word such as "
+                "'Wind' or 'Water'. Use the last lecture for revision only if there is room. No numbering.\n"
                 'Answer as {"lectures": ["...", "..."]}')
         try:
             data = extract_json(chat(cfg, SYSTEM, user, max_tokens=3000, temperature=0.3))

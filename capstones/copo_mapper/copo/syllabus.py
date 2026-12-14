@@ -22,6 +22,7 @@ class Unit:
     title: str
     topics: list[str] = field(default_factory=list)
     hours: int | None = None
+    body: str = ""  # the topics as written (commas and semicolons kept): lecture titles keep their context
 
     @property
     def text(self) -> str:
@@ -175,12 +176,14 @@ def _unit_from(number: int, title_line: str, body: str) -> Unit:
     if body_lines and (hm := _HOURS.search(body_lines[-1])) and len(body_lines[-1]) < 20:
         hours = hours or int(hm.group(1))
         body_lines = body_lines[:-1]
-    topics = _split_topics(" ".join([rest] + body_lines))
+    written = " ".join([rest] + body_lines)
+    topics = _split_topics(written)
     if not title and topics:
         title = topics.pop(0)
         if len(title.split()) == 1 and topics and len(topics[0].split()) <= 3:  # "Strings, Exceptional handling, ..."
             title = f"{title} and {topics.pop(0)}"
-    return Unit(number, title.strip(" :-"), topics, hours)
+        written = ""  # the title came out of it
+    return Unit(number, title.strip(" :-"), topics, hours, written.strip())
 
 
 def parse_syllabus(text: str) -> Syllabus:
@@ -218,10 +221,11 @@ def parse_syllabus(text: str) -> Syllabus:
         if body_lines and (hm := _HOURS.search(body_lines[-1])) and len(body_lines[-1]) < 20:
             hours = hours or int(hm.group(1))
             body_lines = body_lines[:-1]
-        topics = _split_topics(" ".join([rest] + body_lines))
+        written = " ".join([rest] + body_lines)
+        topics = _split_topics(written)
         if not title and topics:
-            title = topics.pop(0)
-        s.units.append(Unit(_number(h.group(1)) or i + 1, title.strip(" :-"), topics, hours))
+            title, written = topics.pop(0), ""
+        s.units.append(Unit(_number(h.group(1)) or i + 1, title.strip(" :-"), topics, hours, written.strip()))
 
     if not s.units:
         s.units = [_unit_from(n, first, body) for n, first, body in _numbered_blocks(text)]
