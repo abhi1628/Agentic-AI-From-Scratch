@@ -32,9 +32,17 @@ from copo.credits import AFFILIATION, AUTHOR, CAUTION, EMAIL, YEAR  # noqa: E402
 from copo.export_excel import write_excel  # noqa: E402
 from copo.export_pdf import write_pdf  # noqa: E402
 from copo.frameworks import FRAMEWORKS, get_framework, parse_psos  # noqa: E402
-from copo.lecture_plan import DEFAULT_TOTAL, Lecture, allocate, make_plan, to_csv, unit_summary  # noqa: E402
+from copo.lecture_plan import (  # noqa: E402
+    DEFAULT_TOTAL,
+    Lecture,
+    allocate,
+    make_plan,
+    plan_from_titles,
+    to_csv,
+    unit_summary,
+)
 from copo.model import CoPoMatrix, Course, CourseOutcome  # noqa: E402
-from copo.ocr import IMAGE_TYPES, make_job, needs_ocr, tidy  # noqa: E402
+from copo.ocr import IMAGE_TYPES, make_job, needs_ocr, readable, tidy  # noqa: E402
 from copo.ocr import reader as ocr_reader  # noqa: E402
 from copo.review import review  # noqa: E402
 from copo.scale import Scale  # noqa: E402
@@ -89,7 +97,7 @@ st.markdown(
 ss = st.session_state
 for key, value in {"syllabus": None, "cos": [], "matrix": None, "matrix_sig": None, "issues": [], "attainment": None,
                    "log": [], "editor_v": 0, "upload_id": None, "lectures": [], "lec_sig": None,
-                   "papers": [], "pap_sig": None, "pap_seed": 0, "pap_v": 0, "mcqs": [], "ai_note": ""}.items():
+                   "papers": [], "pap_sig": None, "lec_v": 0, "lec_note": "", "co_note": "", "pap_seed": 0, "pap_v": 0, "mcqs": [], "ai_note": ""}.items():
     ss.setdefault(key, value)
 
 
@@ -193,6 +201,7 @@ def use_own(statements: list[str]) -> None:
 def load(s: Syllabus) -> None:
     ss.syllabus = s
     ss.attainment, ss.lectures, ss.lec_sig = None, [], None
+    ss.co_note, ss.lec_note = "", ""
     for k in [k for k in ss if str(k).startswith(("lec_units", "lec_table", "units_editor"))]:
         del ss[k]
     write_cos()
@@ -253,13 +262,32 @@ with tabs[0]:
                     st.error("The text could not be read from the picture. Try a sharper, straight photo in good light, "
                              "or paste the text instead.")
                 else:
-                    s_ocr = ReaderAgent(llm, log).read(tidy(got.get("text", "")), is_text=True)
-                    load(s_ocr)
-                    ss.ocr_note = True
-                    st.rerun()
+                    text, conf = tidy(got.get("text", "")), int(got.get("confidence") or 0)
+                    ss.ocr_note = "read"
+                    cfg_ocr = ai.get_config(ss.get("own_ai_key", ""))
+                    if cfg_ocr and (conf < 88 or readable(text) < 0.92):  # AI corrects the misread words
+                        try:
+                            with st.spinner("Correcting misread words with AI..."):
+                                text = ai.clean_ocr(cfg_ocr, text)
+                            ss.ocr_note = "ai"
+                        except Exception as exc:  # noqa: BLE001 - the text as read is still usable
+                            log(f"AI correction skipped: {exc}")
+                    if readable(text) < 0.6:  # junk: never let it reach the COs, plan or papers
+                        ss.ocr_note = False
+                        st.error("This picture could not be read clearly (the text came out as random letters). "
+                                 "Please upload a sharper photo or a PDF/Word copy, or paste the syllabus text "
+                                 "on the right." + ("" if cfg_ocr else " With an AI key in Settings, misread "
+                                                                       "words are also corrected."))
+                    else:
+                        s_ocr = ReaderAgent(llm, log).read(text, is_text=True)
+                        for u in s_ocr.units:
+                            u.topics = [t for t in u.topics if readable(t) >= 0.5]
+                        load(s_ocr)
+                        st.rerun()
         if ss.get("ocr_note") and ss.syllabus:
-            st.info("This syllabus was read from a picture. Open \"Units found\" below and check the units "
-                    "and topics; fix any misread words there.")
+            st.info(("This syllabus was read from a picture and misread words were corrected with AI. "
+                     if ss.ocr_note == "ai" else "This syllabus was read from a picture. ")
+                    + "Open \"Units found\" below and check the units and topics; fix any misread words there.")
         if st.button("No syllabus at hand? Try an example", key="example"):
             ss.upload_id, ss.ocr_job, ss.ocr_note = None, None, False
             load(ReaderAgent(llm, log).read(EXAMPLE.read_text(encoding="utf-8"), is_text=True))
@@ -334,6 +362,20 @@ with tabs[0]:
                     f"- **{c.id}** ({c.bloom_tag}; Unit {', '.join(map(str, c.units)) or '?'}): {c.statement}"
                     + (f"  \n  :orange[Suggestion: {n}]" if n else "")
                     for c, n in zip(ss.cos, notes, strict=False)))
+            cfg_co = ai.get_config(ss.get("own_ai_key", ""))
+            if cfg_co and not own_cos:
+                if st.button("Improve the CO wording with AI", key="co_ai",
+                             help="Keeps each CO's units and Bloom level; rewrites the sentence in exam-ready terms."):
+                    try:
+                        with st.spinner("Asking the AI model..."):
+                            ss.cos = ai.write_cos(cfg_co, s, ss.cos)
+                        ss.co_source, ss.co_note = "ai", "The COs were reworded with AI. Read them before use."
+                        ss.editor_v += 1
+                    except Exception as exc:  # noqa: BLE001 - the offline COs stay
+                        ss.co_note = f"warn:{exc}"
+                    st.rerun()
+            if ss.co_note:
+                (st.warning if ss.co_note.startswith("warn:") else st.success)(ss.co_note.removeprefix("warn:"))
             covered = {n for c in ss.cos for n in c.units}
             missing = [n for n in unit_numbers() if n not in covered]
             if missing:
@@ -543,13 +585,35 @@ with tabs[2]:
             st.info(f"The units add up to {sum(counts.values())} lectures, not {total}. The plan uses your numbers.")
         sig = repr((counts, [(u.number, u.topics) for u in units], [(c.id, tuple(c.units), c.bloom_level, c.statement) for c in ss.cos]))
         if ss.lec_sig != sig:
-            ss.lectures, ss.lec_sig = make_plan(units, ss.cos, total, counts), sig
+            ss.lectures, ss.lec_sig, ss.lec_note = make_plan(units, ss.cos, total, counts), sig, ""
+        cfg_lec = ai.get_config(ss.get("own_ai_key", ""))
+        if cfg_lec and st.button("Write the lecture topics with AI", key="lec_ai",
+                                 help="Keeps the number of lectures in each unit; the AI writes a specific title "
+                                      "for every lecture, in teaching order."):
+            bar = st.progress(0.0, text="Writing the lecture plan...")
+
+            def show(done, n, unit):
+                bar.progress(done / n, text=f"Unit {unit} ({done} of {n} units done)..." if unit else "Done")
+
+            try:
+                titles = ai.lecture_titles(cfg_lec, ss.syllabus, counts, show)
+                ss.lectures = plan_from_titles(units, ss.cos, titles, make_plan(units, ss.cos, total, counts))
+                missing = [u.number for u in units if counts.get(u.number) and u.number not in titles]
+                ss.lec_note = ("warn:" + f"Units {', '.join(map(str, missing))} kept their earlier topics (the AI "
+                               "could not do them this time)." if missing else
+                               "Lecture topics written with AI. Read them and change any you like.")
+            except Exception as exc:  # noqa: BLE001 - the offline plan stays
+                ss.lec_note = f"warn:{exc}"
+            ss.lec_v += 1
+            st.rerun()
+        if ss.lec_note:
+            (st.warning if ss.lec_note.startswith("warn:") else st.success)(ss.lec_note.removeprefix("warn:"))
         st.subheader(f"Lecture plan: {len(ss.lectures)} lectures")
         st.caption("Each lecture shows the CO it builds and that CO's Bloom level. You can edit a topic or CO here.")
         table = st.data_editor(
             pd.DataFrame([{"Lecture": x.number, "Unit": x.unit, "Topic": x.topic, "CO": x.co, "Bloom level": x.bloom_tag}
                           for x in ss.lectures]),
-            hide_index=True, width="stretch", key="lec_table_" + str(abs(hash(sig))),
+            hide_index=True, width="stretch", key=f"lec_table_{abs(hash(sig))}_{ss.lec_v}",
             column_config={"Lecture": st.column_config.NumberColumn(disabled=True, width=70),
                            "Unit": st.column_config.NumberColumn(disabled=True, width=55),
                            "Topic": st.column_config.TextColumn(width=620),

@@ -33,7 +33,8 @@ Built around how departments actually work:
   lists...) get a coding task in the course's language; other topics get theory questions. "New set of questions" picks other
   topics and data. Every paper shows its Bloom's spread and marks per CO, copies as plain text, and
   goes into the Excel and PDF; the MCQs also copy in a Google Forms layout.
-- **AI help (optional)**: MCQs and "Improve the wording" use any OpenAI-compatible model (Groq by
+- **AI help (optional)**: correcting misread words in photographed syllabi, rewording the COs, writing
+  the lecture topics, MCQs and "Improve the wording" use any OpenAI-compatible model (Groq by
   default, `openai/gpt-oss-120b`; retired models are swapped automatically) through a shared key kept masked in `copo/ai_config.py` or a GitHub secret, or a teacher's
   own key in Settings. If the key is missing, busy or refused, the offline questions stay.
 - **High / Low mapping** by default (or NBA's 3/2/1). The engine reasons on 1 to 3, keeps 3 as High
