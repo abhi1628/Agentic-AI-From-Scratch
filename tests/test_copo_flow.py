@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -114,8 +115,9 @@ def test_plan_covers_every_topic_in_order():
     for u in DS.units:
         rows = [x for x in plan if x.unit == u.number]
         assert {x.co for x in rows} == {f"CO{u.number}"} and rows[0].bloom_level == cos[u.number - 1].bloom_level
+        taught = " ".join(x.topic.lower() for x in rows)
         for t in merge_fragments(u.topics):
-            assert any(x.topic.startswith(t) for x in rows), t
+            assert all(w in taught for w in re.findall(r"[a-z][a-z-]{3,}", t.lower())), t
     assert plan[9].topic == "Unit 1 revision, problem solving and doubt clearing"  # spare time ends in revision
     assert not any("(contd.)" in x.topic for x in plan) and sum("revision" in x.topic for x in plan) >= 4
     assert any(x.topic.endswith("solved numerical problems") for x in plan)  # practice suited to the topic
@@ -291,3 +293,25 @@ def test_photo_text_misreads_and_bullets():
     assert s.units[1].topics[0] == "Concept of an ecosystem"
     assert all("Clete" not in t for u in s.units for t in unit_topics(u))  # junk never reaches the papers
     assert all("Clete" not in x.topic for x in make_plan(s.units, unit_cos(s), 12))
+
+
+def test_lecture_titles_keep_their_context():
+    """A list inside a syllabus line ("... of Air pollution, Water pollution, Soil pollution") never turns into
+    lectures called just "Soil pollution" or "Wind": every lecture still says what it is about."""
+    from copo.syllabus import parse_syllabus
+
+    text = ("Unit 1: Energy resources\nRemedies and alternatives for fossil fuels - biomass, wind, solar, nuclear, "
+            "wave, tidal and hydrogen; Energy storage\n"
+            "Unit 2: Environmental Pollution\nDefinition, causes, effects and control measures of Air pollution, "
+            "Water pollution, Soil pollution, Noise pollution; Disaster management: floods, earthquake, cyclone\n"
+            "Unit 3: Ecosystems\nIntroduction, types and features of the following ecosystems (a) Forest ecosystem "
+            "(b) Desert ecosystem (c) Aquatic ecosystem; Resettlement of people; its problems and concerns\n")
+    s = parse_syllabus(text)
+    for units in (s.units, [Unit(u.number, u.title, u.topics) for u in s.units]):  # as read, and topics only
+        titles = [x.topic for x in make_plan(units, [], 24)]
+        assert not any(t.lower() in {"wind", "solar", "soil pollution", "water pollution", "its problems and concerns"}
+                       for t in titles), titles
+        assert any(t.startswith("Remedies and alternatives for fossil fuels:") and "wind" in t for t in titles)
+        assert any("Soil pollution" in t and t.endswith("causes, effects and control measures") for t in titles)
+        assert any(t.startswith("Forest ecosystem") and "introduction, types and features" in t for t in titles)
+        assert "Resettlement of people: its problems and concerns" in titles
